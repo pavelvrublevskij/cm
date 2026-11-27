@@ -827,7 +827,7 @@ test('finishing a worktree ticket: claude merges its base in and names the branc
   await until(async () => (await cardOf(card.id)).finalized === true);
   const waiting = await cardOf(card.id);
   assert.deepStrictEqual([waiting.column, waiting.gitBranch, waiting.baseBranch], ['finalize', 'feature/ticket-0', 'feature-x']);
-  assert.strictEqual(waiting.run.message, 'Ready: merge feature/ticket-0 into feature-x or create a PR');
+  assert.strictEqual(waiting.run.message, 'Ready: merge feature/ticket-0 into feature-x');
   assert.ok(spawned[0].entry.terminated);
   assert.ok(!fs.existsSync(path.join(GIT_ROOT, 'ticket.txt')), 'nothing lands by itself');
   assert.strictEqual((await request(app).get('/api/task-board/attention')).body.inProgress, 0);
@@ -1140,41 +1140,6 @@ test('Merge reports a pull that cannot fast-forward and changes nothing', async 
   assert.strictEqual((await cardOf(card.id)).finalized, true);
 });
 
-test('Create PR pushes the ticket branch and opens a PR into its base; the ticket goes to Done with the PR link', async () => {
-  const ghCalls = [];
-  let ghFails = true;
-  runner._reset();
-  startDriver(0, { gh: async (args, cwd) => {
-    ghCalls.push({ args, cwd });
-    if (ghFails) throw new Error('gh: not logged in');
-    return 'Creating pull request\nhttps://github.com/o/r/pull/7\n';
-  } });
-  makeRepo();
-  const origin = path.join(HOME, 'gitorigin.git');
-  fs.rmSync(origin, { recursive: true, force: true });
-  sh(['init', '-q', '--bare', origin], HOME);
-  sh(['remote', 'add', 'origin', origin], GIT_ROOT);
-  await parallelLane(GIT_SLUG, ['Plan']);
-  const [card] = await readyTickets(GIT_SLUG, 1);
-  await until(() => spawned.length === 1);
-  await toWaitingInFinalize(card, 0, 'feature/pr-me');
-
-  let res = await request(app).post(`/api/task-board/cards/${card.id}/pr`);
-  assert.strictEqual(res.status, 400);
-  assert.match(res.body.error, /Could not create the PR: gh: not logged in/);
-  assert.strictEqual((await cardOf(card.id)).column, 'finalize');
-
-  ghFails = false;
-  res = await request(app).post(`/api/task-board/cards/${card.id}/pr`);
-  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
-  assert.deepStrictEqual(ghCalls[1].args, ['pr', 'create', '--base', 'feature-x', '--head', 'feature/pr-me', '--title', 'ticket 0', '--body', 'ticket 0']);
-  assert.strictEqual(ghCalls[1].cwd, GIT_ROOT);
-  assert.strictEqual(sh(['rev-parse', 'feature/pr-me'], origin), sh(['rev-parse', 'feature/pr-me'], GIT_ROOT));
-  const done = await cardOf(card.id);
-  assert.deepStrictEqual([done.column, done.prUrl, done.run.message], ['done', 'https://github.com/o/r/pull/7', 'PR created into feature-x']);
-  assert.ok(!fs.existsSync(path.join(GIT_ROOT, 'ticket.txt')), 'nothing merged locally');
-});
-
 /** A separate git repo nested in the project (ignored by it), checked out on "develop". */
 function makeSubRepo(rel) {
   const dir = path.join(GIT_ROOT, rel);
@@ -1274,42 +1239,6 @@ test('Merge stops on a subproject folder that is not on its base, and lands noth
   assert.strictEqual((await cardOf(card.id)).finalized, true);
 });
 
-test('Create PR opens a PR for each changed subproject too; the project\'s own only when it changed', async () => {
-  const ghCalls = [];
-  runner._reset();
-  startDriver(0, { gh: async (args, cwd) => {
-    ghCalls.push({ args, cwd });
-    return 'https://github.com/o/sub/pull/' + ghCalls.length + '\n';
-  } });
-  makeRepo();
-  const subA = makeSubRepo('libs/a');
-  ignoreSubprojects();
-  const origin = path.join(HOME, 'suborigin.git');
-  fs.rmSync(origin, { recursive: true, force: true });
-  sh(['init', '-q', '--bare', origin], HOME);
-  sh(['remote', 'add', 'origin', origin], subA);
-  await parallelLane(GIT_SLUG, ['Plan']);
-  const [card] = await readyTickets(GIT_SLUG, 1);
-  await until(() => spawned.length === 1);
-  await hook(0, 'SessionStart', { sessionId: SID });
-  const wtA = path.join(wtDir(card), 'libs', 'a');
-  commitIn(wtA, 'sub-ticket.txt', 'sub ticket work');
-  sh(['branch', '-m', 'feature/sub-pr'], wtA);
-  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
-  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
-  await until(async () => (await cardOf(card.id)).finalized === true);
-
-  const res = await request(app).post(`/api/task-board/cards/${card.id}/pr`);
-  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
-  assert.strictEqual(ghCalls.length, 1, 'no PR for the unchanged project');
-  assert.deepStrictEqual(ghCalls[0].args.slice(0, 6), ['pr', 'create', '--base', 'develop', '--head', 'feature/sub-pr']);
-  assert.strictEqual(ghCalls[0].cwd, subA);
-  assert.strictEqual(sh(['rev-parse', 'feature/sub-pr'], origin), sh(['rev-parse', 'feature/sub-pr'], subA));
-  const done = await cardOf(card.id);
-  assert.deepStrictEqual([done.column, done.prUrl, done.run.message], ['done', '', 'PRs created for subprojects: libs/a']);
-  assert.strictEqual(done.subprojects[0].prUrl, 'https://github.com/o/sub/pull/1');
-});
-
 test('a newer base in a subproject the ticket did not change does not hold the ticket in Finalize', async () => {
   makeRepo();
   makeSubRepo('libs/a');
@@ -1368,42 +1297,6 @@ test('Merge conflicts in a subproject go to claude, which is told about the subp
   assert.match(sh(['diff', '--name-only', '--diff-filter=U'], wtA), /sub\.txt/);
   assert.strictEqual(sh(['rev-parse', 'HEAD'], subA), subHead, 'nothing landed');
   assert.ok(!fs.existsSync(path.join(GIT_ROOT, 'ticket.txt')), 'nothing landed');
-});
-
-test('a Create PR retry keeps the subproject PR made by the failed try', async () => {
-  const ghCalls = [];
-  runner._reset();
-  startDriver(0, { gh: async (args, cwd) => {
-    ghCalls.push({ args, cwd });
-    if (cwd === GIT_ROOT && ghCalls.length === 2) throw new Error('gh: network down');
-    return 'https://github.com/o/r/pull/' + ghCalls.length + '\n';
-  } });
-  makeRepo();
-  const subA = makeSubRepo('libs/a');
-  ignoreSubprojects();
-  for (const [name, dir] of [['retryorigin.git', GIT_ROOT], ['retrysub.git', subA]]) {
-    const origin = path.join(HOME, name);
-    fs.rmSync(origin, { recursive: true, force: true });
-    sh(['init', '-q', '--bare', origin], HOME);
-    sh(['remote', 'add', 'origin', origin], dir);
-  }
-  await parallelLane(GIT_SLUG, ['Plan']);
-  const [card] = await readyTickets(GIT_SLUG, 1);
-  await until(() => spawned.length === 1);
-  await hook(0, 'SessionStart', { sessionId: SID });
-  commitIn(path.join(wtDir(card), 'libs', 'a'), 'sub-ticket.txt', 'sub ticket work');
-  await toWaitingInFinalize(card, 0, 'feature/both');
-
-  let res = await request(app).post(`/api/task-board/cards/${card.id}/pr`);
-  assert.strictEqual(res.status, 400);
-  assert.strictEqual(res.body.error, 'Could not create the PR: gh: network down');
-  assert.strictEqual((await cardOf(card.id)).subprojects[0].prUrl, 'https://github.com/o/r/pull/1');
-
-  res = await request(app).post(`/api/task-board/cards/${card.id}/pr`);
-  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
-  assert.deepStrictEqual(ghCalls.map(c => c.cwd), [subA, GIT_ROOT, GIT_ROOT]);
-  const done = await cardOf(card.id);
-  assert.deepStrictEqual([done.prUrl, done.run.message], ['https://github.com/o/r/pull/3', 'PR created into feature-x; subprojects: libs/a']);
 });
 
 test('a Parallel lane without git runs tickets at once in the project folder', async () => {
@@ -1485,4 +1378,192 @@ test('every hook event of a ticket session is forwarded for the message box; onl
   assert.strictEqual((await cardOf(card.id)).run.status, 'running', 'another tool does not change the ticket');
   assert.match(spawned[i].entry.boardToken, /^[0-9a-f]{32}$/, 'its question hook reaches CM with the run token');
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
+});
+
+// --- Remote stages (run by hand after Finalize, with the project's secrets) ---
+
+async function setRemoteLane(slug, local, remote, parallel = false) {
+  await request(app).put('/api/task-board/lanes/' + slug).send({ parallel });
+  const res = await request(app).put(`/api/task-board/lanes/${slug}/workflow`).send({
+    stages: local.map(t => ({ title: t, type: 'prompt', prompt: 'Do ' + t })),
+    remoteStages: remote.map(t => ({ title: t, type: 'prompt', prompt: 'Remote ' + t }))
+  });
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  return res.body;
+}
+
+/** A ticket of the plain (no git) lane through its one stage and Finalize. */
+async function plainTicketToFinalize() {
+  const [card] = await readyTickets(SLUG, 1);
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  return cardOf(card.id);
+}
+
+function clearSecrets() {
+  fs.rmSync(paths.PROJECT_SECRETS_FILE, { force: true });
+}
+
+test('remote stages are saved with the workflow, validated, and kept when a save leaves them out', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  assert.deepStrictEqual(saved.remoteStages.map(s => [s.title, s.type, s.prompt]), [['Push', 'prompt', 'Remote Push'], ['Notify', 'prompt', 'Remote Notify']]);
+  assert.ok(saved.remoteStages.every(s => !('next' in s) && !('branches' in s)));
+  let res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`)
+    .send({ stages: saved.stages, remoteStages: [{ title: '', type: 'prompt', prompt: 'x' }] });
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'remote stage 1: title is required']);
+  res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages });
+  assert.strictEqual(res.body.remoteStages.length, 2);
+  assert.strictEqual((await request(app).get(`/api/task-board/lanes/${SLUG}/workflow`)).body.remoteStages.length, 2);
+});
+
+test('with remote stages a ticket waits in Finalize; Run remote resumes its session with the secrets, runs each stage, then Done', async () => {
+  clearSecrets();
+  await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  await request(app).put(`/api/project-secrets/${SLUG}/GITLAB_API_KEY`).send({ value: 'glpat-xyz' });
+  const card = await plainTicketToFinalize();
+  assert.strictEqual(spawned[0].opts.env.GITLAB_API_KEY, undefined, 'local stages never get the secrets');
+  assert.deepStrictEqual([card.column, card.finalized, card.run.message], ['finalize', true, 'Ready: run the remote workflow']);
+  assert.ok(spawned[0].entry.terminated);
+  assert.strictEqual((await request(app).get('/api/task-board/attention')).body.inProgress, 0);
+
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  assert.deepStrictEqual([res.body.card.finalized, res.body.card.remoteStage, res.body.card.run.message], [false, 0, 'Remote 1/2: Push']);
+  assert.strictEqual(spawned.length, 2);
+  assert.strictEqual(spawned[1].opts.env.GITLAB_API_KEY, 'glpat-xyz');
+  assert.deepStrictEqual(spawned[1].opts.args.slice(-2), ['--resume', SID]);
+  assert.strictEqual((await request(app).post(`/api/task-board/cards/${card.id}/remote`)).status, 400, 'only once');
+
+  await hook(1, 'SessionStart', { sessionId: SID });
+  const first = pasted(spawned[1].entry)[0];
+  assert.match(first, /^\[Task Board · remote stage 1\/2: Push\]\n\nRemote Push/);
+  assert.match(first, /environment variables: GITLAB_API_KEY\. Refer to them only by name/);
+  assert.ok(!first.includes('never push'));
+  assert.deepStrictEqual((await request(app).get('/api/task-board/session/' + SID)).body.stage, { remote: true, index: 0, total: 2, title: 'Push' });
+
+  await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  assert.match(pasted(spawned[1].entry)[1], /^\[Task Board · remote stage 2\/2: Notify\]/);
+  assert.strictEqual((await cardOf(card.id)).run.message, 'Remote 2/2: Notify');
+  await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  const done = await cardOf(card.id);
+  assert.deepStrictEqual([done.column, done.finalized, done.remoteStage, done.run.message], ['done', false, undefined, 'Remote workflow finished']);
+  assert.ok(spawned[1].entry.terminated);
+  const all = spawned.flatMap(s => pasted(s.entry)).join('\n') + fs.readFileSync(paths.TASK_BOARD_FILE, 'utf-8');
+  assert.ok(!all.includes('glpat-xyz'), 'the value is in no message and not on the board');
+  clearSecrets();
+});
+
+test('stopping a remote run leaves the ticket waiting in Finalize, ready to run again', async () => {
+  await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await plainTicketToFinalize();
+  await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  await request(app).post(`/api/task-board/cards/${card.id}/stop`);
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.finalized, c.closed, c.remoteStage, c.run.message],
+    ['finalize', true, false, undefined, 'Remote workflow ended: Stopped from the Task Board.']);
+  assert.strictEqual((await request(app).post(`/api/task-board/cards/${card.id}/remote`)).status, 200);
+  assert.strictEqual(spawned.length, 3);
+  await request(app).post(`/api/task-board/cards/${card.id}/stop`);
+});
+
+test('without remote stages a plain ticket goes straight to Done; Run remote and Create PR are not there', async () => {
+  await setRemoteLane(SLUG, ['Plan'], []);
+  const card = await plainTicketToFinalize();
+  assert.strictEqual(card.column, 'done');
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'this project has no remote workflow']);
+  assert.notStrictEqual((await request(app).post(`/api/task-board/cards/${card.id}/pr`)).status, 200);
+  assert.strictEqual(runner.createPr, undefined);
+});
+
+test('on start-up, a ticket in a remote stage resumes it with the secrets', async () => {
+  clearSecrets();
+  await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  await request(app).put(`/api/project-secrets/${SLUG}/JIRA_API_KEY`).send({ value: 'jira-1' });
+  const card = await plainTicketToFinalize();
+  await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  runner._reset();
+  spawned = [];
+  startDriver();
+  assert.strictEqual(spawned.length, 1);
+  assert.strictEqual(spawned[0].opts.env.JIRA_API_KEY, 'jira-1');
+  assert.deepStrictEqual(spawned[0].opts.args.slice(-2), ['--resume', SID]);
+  await hook(0, 'SessionStart', { sessionId: SID });
+  const text = pasted(spawned[0].entry)[0];
+  assert.match(text, /CM was restarted/);
+  assert.match(text, /\[Task Board · remote stage 1\/1: Push\]/);
+  await request(app).post(`/api/task-board/cards/${card.id}/stop`);
+  clearSecrets();
+});
+
+test('a worktree ticket of a lane with remote stages can be merged or run remotely in its worktree', async () => {
+  makeRepo();
+  await setRemoteLane(GIT_SLUG, ['Plan'], ['Push'], true);
+  const [card] = await readyTickets(GIT_SLUG, 1);
+  await until(() => spawned.length === 1);
+  const waiting = await toWaitingInFinalize(card, 0, 'feature/remote-me');
+  assert.strictEqual(waiting.run.message, 'Ready: merge feature/remote-me into feature-x or run the remote workflow');
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  assert.strictEqual(spawned[1].projectPath, wtDir(card));
+  assert.strictEqual((await request(app).post(`/api/task-board/cards/${card.id}/merge`)).status, 400, 'no merge while it runs');
+  await request(app).post(`/api/task-board/cards/${card.id}/stop`);
+  assert.strictEqual((await cardOf(card.id)).finalized, true);
+});
+
+test('remote stages cannot change while a ticket runs them', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  const card = await plainTicketToFinalize();
+  await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  let res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: saved.remoteStages.slice(1) });
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'remote stages are running on a ticket: change them once it is done']);
+  res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: saved.remoteStages });
+  assert.strictEqual(res.status, 200, 'unchanged remote stages still save');
+  await request(app).post(`/api/task-board/cards/${card.id}/stop`);
+});
+
+test('claude exiting during a remote run leaves the ticket waiting in Finalize', async () => {
+  await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await plainTicketToFinalize();
+  await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  spawned[1].entry.terminate('exited (code 1)');
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.finalized, c.closed, c.remoteStage, c.run.message],
+    ['finalize', true, false, undefined, 'Remote workflow ended: exited (code 1)']);
+});
+
+test('Run remote is refused for a ticket not waiting in Finalize and while the lane is busy', async () => {
+  await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await plainTicketToFinalize();
+  const other = await addTicket({ notes: 'busy' });
+  await request(app).post(`/api/task-board/cards/${other.id}/move`).send({ column: 'ready' });
+  assert.strictEqual(spawned.length, 2, 'the other ticket runs');
+  let res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'the lane is busy: run it once its running ticket is done']);
+  res = await request(app).post(`/api/task-board/cards/${other.id}/remote`);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'the ticket is not waiting in Finalize']);
+  await request(app).post(`/api/task-board/cards/${other.id}/stop`);
+});
+
+test('on start-up, a remote run whose stage is gone goes back to waiting in Finalize', async () => {
+  await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await plainTicketToFinalize();
+  const data = JSON.parse(fs.readFileSync(paths.TASK_BOARD_FILE, 'utf-8'));
+  Object.assign(data.cards.find(c => c.id === card.id), { finalized: false, remoteStage: 3 });
+  fs.writeFileSync(paths.TASK_BOARD_FILE, JSON.stringify(data));
+  runner._reset();
+  spawned = [];
+  startDriver();
+  assert.strictEqual(spawned.length, 0);
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.finalized, c.remoteStage, c.run.message], ['finalize', true, undefined, 'Remote workflow stopped: CM was restarted']);
+});
+
+test('removing the remote stages sends tickets without a worktree waiting for them to Done', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await plainTicketToFinalize();
+  await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: [] });
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.finalized, c.run.message], ['done', false, 'Remote stages removed']);
 });

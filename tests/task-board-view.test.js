@@ -594,16 +594,16 @@ test('deleting a ticket with a worktree says the worktree goes and the branch is
   assert.match(TaskBoard.deleteMessageHtml({ column: 'done', worktree: 'cm-ab12' }), /uncommitted changes, it is kept and you can force-remove it, which discards them/);
 });
 
-test('a Finalize ticket waiting on its branch: merge or PR badge, deletable, no longer in the workflow', () => {
+test('a Finalize ticket waiting on its branch: merge badge, deletable, no longer in the workflow', () => {
   const card = { id: 'w', title: 'Fix login', notes: '', project: 'p', column: 'finalize', finalized: true, worktree: 'cm-ab12',
-    gitBranch: 'fix/login', baseBranch: 'main', run: { status: 'done', message: 'Ready: merge fix/login into main or create a PR' } };
+    gitBranch: 'fix/login', baseBranch: 'main', run: { status: 'done', message: 'Ready: merge fix/login into main' } };
   assert.ok(!TaskBoard.inWorkflow(card));
   assert.ok(TaskBoard.canDelete(card));
   assert.ok(!TaskBoard.canDelete({ column: 'finalize' }));
   const html = TaskBoard.cardHtml(card, null, false);
-  assert.match(html, /tb-badge--ready[^>]*>merge or PR</);
+  assert.match(html, /tb-badge--ready[^>]*>merge</);
   assert.match(html, /&#5833; fix\/login &larr; main</);
-  assert.match(html, /tb-card-run">Ready: merge fix\/login into main or create a PR</);
+  assert.match(html, /tb-card-run">Ready: merge fix\/login into main</);
   assert.match(html, /tb-card-delete/);
 });
 
@@ -1762,4 +1762,38 @@ test('drops: a Radar row (no lane) takes any project, a lane column only its own
   assert.strictEqual(TaskBoard.dropIndex(col, 25), 1, 'the Alpha ticket above is not counted');
   TaskBoard._drag = null;
   TaskBoard.board = board;
+});
+
+test('a ticket waiting in Finalize says what it waits for: merge, the remote workflow or both', () => {
+  const saved = TaskBoard.board;
+  try {
+    TaskBoard.board = { projects: { r: { remoteStages: [{ id: 's-r1', title: 'Push', type: 'prompt', ref: '', prompt: 'p' }] }, p: {} }, cards: [] };
+    assert.strictEqual(TaskBoard.finalizedLabel({ project: 'r', worktree: 'cm-1' }), 'merge or remote');
+    assert.strictEqual(TaskBoard.finalizedLabel({ project: 'r' }), 'remote');
+    assert.strictEqual(TaskBoard.finalizedLabel({ project: 'p', worktree: 'cm-1' }), 'merge');
+    assert.match(TaskBoard.badgeHtml({ project: 'r', column: 'finalize', finalized: true, run: {} }), /tb-badge--ready[^>]*>remote</);
+  } finally {
+    TaskBoard.board = saved;
+  }
+});
+
+test('the session banner names a remote stage', () => {
+  assert.match(TaskBoard.sessionInfoHtml({ title: 'T', notes: '', column: 'finalize' }, { remote: true, index: 0, total: 2, title: 'Push <x>' }),
+    /<strong>T<\/strong> · remote stage 1\/2: Push &lt;x&gt;\./);
+});
+
+test('the workflow editor lists the remote stages, each with name, type, skill and prompt, and can add more', () => {
+  const html = TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [
+    { id: 's-r1', title: 'Push <it>', type: 'prompt', ref: '', prompt: 'git push' },
+    { id: 's-r2', title: 'Docs', type: 'skill', ref: 'writing-plans', prompt: '' }
+  ] }));
+  assert.match(html, /Remote stages \(after Finalize\)/);
+  assert.strictEqual((html.match(/tb-wf-remote-row/g) || []).length, 2);
+  assert.match(html, /value="Push &lt;it&gt;"/);
+  assert.match(html, />git push<\/textarea>/);
+  assert.match(html, /<option value="writing-plans" selected>/);
+  assert.match(html, /TaskBoard\.wfRemoteRemove\(1\)/);
+  assert.match(html, /\+ Add remote stage<\/button>/);
+  assert.match(TaskBoard.workflowHtml(Object.assign({}, WF, { remoteStages: [] })), /id="tb-wf-remote"/);
+  assert.doesNotMatch(TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [] })), /tb-wf-remote-list/);
 });

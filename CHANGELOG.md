@@ -5,9 +5,11 @@
 - **Task Board** — tickets for all projects on one board, one lane per project; drag from ToDo to Ready, delete from ToDo/Done only, with a trash icon on the card.
 - **Project workflows** — stages between Ready and Done built from the project's skills and agents; Recommend picks them for you, and you're told when skills change.
 - **Workflow diagram** — draw the workflow: drag stages around and drag arrows between them; extra arrows are conditions ("if it's a bug, go to Bugfix"); loops stop after 3 runs of a stage.
-- **Finalize** — before Done every ticket runs the project's tests; a worktree ticket first commits, merges in the latest of your branch and names its branch after the project's rules, then waits for you to Merge (merge commit, no squash) or Create PR.
+- **Finalize** — before Done every ticket runs the project's tests; a worktree ticket first commits, merges in the latest of your branch and names its branch after the project's rules, then waits for you to Merge (merge commit, no squash) or run the remote stages.
 - **Tickets run by themselves** — moving a ticket to Ready starts a background Claude session that works through the stages; click it to open the live terminal, it waits for you when it needs input. A sidebar count and toasts tell you when tickets need your input and when all are done.
 - **Parallel lanes** — a project with Parallel checked runs up to 3 tickets at once (CM Settings); in a git project every ticket gets its own worktree and branch from your current branch. Move it back to ToDo to fix it on the same branch; deleting it removes the worktree; the branch is kept.
+- **Remote stages** — optional stages after Finalize (push, merge requests, docs, notifications) that you start on a waiting ticket; then it goes to Done. Replaces Create PR.
+- **Project secrets** — Project → Settings keeps API keys per project in CM's data folder; only remote stages get them, as environment variables.
 - **Follow up a ticket** — dragging a ticket from Done back to ToDo opens it with its notes, asking what should change or be followed up.
 - **Worktree changes in view** — worktree tickets, sessions and their active-bar pills show uncommitted files and commits not yet merged into the base branch; click to open the worktree's git panel.
 - **New session from the board** — each lane has a New Session menu next to Workflow to start a plain chat session in that project.

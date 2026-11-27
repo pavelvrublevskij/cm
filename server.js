@@ -320,6 +320,7 @@ app.use('/api/agents', require('./routes/agents'));
 app.use('/api/output-styles', require('./routes/output-styles'));
 app.use('/api/plugins', require('./routes/plugins'));
 app.use('/api/project-settings', require('./routes/project-settings'));
+app.use('/api/project-secrets', require('./routes/project-secrets'));
 app.use('/api/usage', require('./routes/usage'));
 app.use('/api/health', require('./routes/health'));
 app.use('/api/artifacts', require('./routes/artifacts'));
