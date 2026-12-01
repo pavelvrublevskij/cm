@@ -382,6 +382,7 @@ const TaskBoardFlow = {
         <label class="tbf-field">Type
           <select onchange="TaskBoardFlow.setStage('${id}', 'type', this.value)">${types}</select></label>
         ${ref}
+        ${TaskBoard.userOnlySkill(wf.available, s) ? `<div class="tbf-warn">${escapeHtml(TaskBoard.USER_ONLY_WARNING)}</div>` : ''}
         <label class="tbf-field">${promptLabel}
           <textarea rows="5" oninput="TaskBoardFlow.setStage('${id}', 'prompt', this.value, true)">${escapeHtml(s.prompt)}</textarea></label>
         ${!s.next ? '<div class="tbf-warn">Draw its default arrow: drag from the dot on its right edge.</div>' : ''}

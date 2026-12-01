@@ -37,6 +37,8 @@ process.stdin.on('end', () => {
     agentId: event.agent_id || '',
     toolUseId: event.tool_use_id || '',
     toolName: event.tool_name || '',
-    lastAssistantMessage: event.last_assistant_message || ''
+    lastAssistantMessage: event.last_assistant_message || '',
+    // Only its start: enough to tell which stage message was submitted.
+    prompt: String(event.prompt || '').slice(0, 300)
   });
 });
