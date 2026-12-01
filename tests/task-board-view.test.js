@@ -1610,6 +1610,15 @@ test('Pipeline: one station per column, tickets under their station, branch and 
   assert.match(html, /class="tb-chips"/);
 });
 
+test('Pipeline: the lane head shows the project branch like Board/Compact; Radar does not', () => {
+  const withBranch = Object.assign({}, VIZ, { projectBranches: { p: 'feature/<x>' } });
+  assert.match(TaskBoard.viewHtml(withBranch, [], 'pipeline'),
+    /tb-lane-name">p<\/span>\s*<div class="git-menu tb-lane-branch git-branch-host">\s*<button class="btn btn-sm tb-card-git tb-lane-git"[^>]*onclick="TaskBoard\.openBranchPicker\('p'\)">&#5833; feature\/&lt;x&gt; /);
+  assert.doesNotMatch(TaskBoard.viewHtml(Object.assign({}, VIZ, { projectBranches: { p: '' } }), [], 'pipeline'), /tb-lane-git/);
+  assert.doesNotMatch(TaskBoard.viewHtml(VIZ, [], 'pipeline'), /tb-lane-git/);
+  assert.doesNotMatch(TaskBoard.viewHtml(withBranch, [], 'radar'), /tb-lane-git/);
+});
+
 test('Pipeline: a lane without a workflow offers Set up', () => {
   assert.match(TaskBoard.viewHtml(BOARD, [], 'pipeline'), /No workflow yet/);
 });

@@ -911,12 +911,14 @@ const TaskBoard = {
     return card.title || (card.notes || '').trim().split('\n')[0];
   },
 
-  /** Pipeline/Radar lane head: name, ticket count, Workflow and + Ticket. */
-  vizHeadHtml(board, key, cards) {
+  /** Pipeline/Radar lane head: name, project branch (withBranch, Pipeline), ticket count, Workflow and + Ticket. */
+  vizHeadHtml(board, key, cards, withBranch) {
     const k = escapeAttr(key);
     const stages = (board.projects[key].stages || []).length;
+    const projectBranch = withBranch && (board.projectBranches || {})[key];
     return `<div class="tb-lane-head">
         <span class="tb-lane-name">${escapeHtml(decodeName(key))}</span>
+        ${projectBranch ? TaskBoard.laneBranchHtml(key, projectBranch, cards) : ''}
         <span class="git-count-badge">${cards.length}</span>
         <button class="btn btn-sm tb-workflow-btn" onclick="TaskBoard.openWorkflow('${k}')">Workflow${stages ? ' · ' + stages : ''}</button>
         <button class="btn btn-sm" onclick="TaskBoard.openEditor(null, '${k}')">+ Ticket</button>
@@ -968,7 +970,7 @@ const TaskBoard = {
         <div class="tb-pl-tickets">${at[i].map(c => TaskBoard.vizTicketHtml(c)).join('')}</div>
       </div>`).join('');
     const empty = n === 4 ? `<div class="tb-pl-empty">No workflow yet <button class="btn btn-sm" onclick="TaskBoard.openWorkflow('${escapeAttr(key)}')">Set up</button></div>` : '';
-    return `<section class="tb-lane tb-pl-lane" data-lane="${escapeAttr(key)}">${TaskBoard.vizHeadHtml(board, key, cards)}${empty}
+    return `<section class="tb-lane tb-pl-lane" data-lane="${escapeAttr(key)}">${TaskBoard.vizHeadHtml(board, key, cards, true)}${empty}
         <div class="tb-pl-scroll"><div class="tb-pl-map" style="width:${n * W}px">${svg}
           <div class="tb-pl-cols" style="grid-template-columns:repeat(${n}, ${W}px)">${cols}</div>
         </div></div></section>`;
