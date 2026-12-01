@@ -162,7 +162,12 @@ function fakeNote() {
     writes: 0,
     get innerHTML() { return html; },
     set innerHTML(v) { html = v; this.writes++; },
-    get textContent() { return html.replace(/<[^>]*>/g, ''); },
+    get textContent() {
+      // Strip tags until none are left: one pass can leave a tag built from the pieces of others.
+      let text = html;
+      for (let prev = ''; prev !== text;) { prev = text; text = text.replace(/<[^>]*>/g, ''); }
+      return text;
+    },
     set textContent(v) { html = v; this.writes++; }
   };
 }

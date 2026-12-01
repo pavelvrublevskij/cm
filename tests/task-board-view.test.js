@@ -1642,7 +1642,7 @@ test('Radar: the disc scales by viewBox, no fixed width or height', () => {
 
 test('Radar: fits the view height, the disc sized by height and the legend scrolling', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf-8');
-  const rule = sel => css.match(new RegExp(`\\n${sel.replace(/[.()>:]/g, '\\$&')}\\s*\\{([^}]*)\\}`))[1];
+  const rule = sel => css.match(new RegExp(`\\n${sel.replace(/[\\^$.*+?()[\]{}|>:]/g, '\\$&')}\\s*\\{([^}]*)\\}`))[1];
   assert.match(rule('#task-board-body:has(> .tb-rd-lane)'), /height:\s*100%;/);
   assert.match(rule('.tb-rd-lane'), /min-height:\s*0;/);
   assert.match(rule('.tb-rd-body'), /min-height:\s*0;/);

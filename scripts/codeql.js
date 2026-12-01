@@ -31,7 +31,12 @@ run(codeql, ['database', 'create', DB, '--language=javascript', '--source-root',
 run(codeql, ['database', 'analyze', DB, 'codeql/javascript-queries:codeql-suites/javascript-code-scanning.qls',
   '--format=sarif-latest', '--output', SARIF, '--download']);
 
-const results = JSON.parse(fs.readFileSync(SARIF, 'utf8')).runs.flatMap(r => r.results || []);
+// Rules the config excludes under query-filters (CI applies them; `database analyze` with a suite does not).
+const configText = fs.readFileSync(CONFIG, 'utf8');
+const filters = configText.includes('query-filters:') ? configText.slice(configText.indexOf('query-filters:')) : '';
+const excluded = [...filters.matchAll(/^\s+id:\s*(\S+)/gm)].map(m => m[1]);
+const results = JSON.parse(fs.readFileSync(SARIF, 'utf8')).runs.flatMap(r => r.results || [])
+  .filter(r => !excluded.includes(r.ruleId));
 for (const r of results) {
   const loc = r.locations[0].physicalLocation;
   console.log(`${loc.artifactLocation.uri}:${loc.region.startLine}  [${r.ruleId}] ${r.message.text.split('\n')[0]}`);
