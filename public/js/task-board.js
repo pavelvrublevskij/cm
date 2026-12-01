@@ -146,6 +146,18 @@ const TaskBoard = {
    * The closed mark (with why, on hover), the countdown of a ticket waiting in Ready, or the live
    * run status of a ticket in the workflow.
    */
+  /** The lane's remote stages, run by hand on a ticket waiting in Finalize. */
+  remoteStagesOf(card) {
+    const lane = ((TaskBoard.board || {}).projects || {})[card.project];
+    return (lane && lane.remoteStages) || [];
+  },
+
+  /** What a ticket waiting in Finalize waits for: merge (a worktree ticket) and/or the remote workflow. */
+  finalizedLabel(card) {
+    const remote = TaskBoard.remoteStagesOf(card).length > 0;
+    return card.worktree && remote ? 'merge or remote' : card.worktree ? 'merge' : 'remote';
+  },
+
   badgeHtml(card, now = Date.now(), delay = TaskBoard.board.readyDelayMs || 30000) {
     const run = card.run || {};
     if (card.closed) return `<span class="tb-badge tb-badge--closed" title="${escapeAttr(run.message || '')}">closed</span>`;
@@ -155,7 +167,7 @@ const TaskBoard = {
         ? `<span class="tb-badge tb-badge--starting" title="Move it back to ToDo to cancel">starts in ${left}s</span>`
         : '<span class="tb-badge tb-badge--starting" title="Starts when the ticket before it is done">queued</span>';
     }
-    if (card.finalized) return `<span class="tb-badge tb-badge--ready" title="${escapeAttr(run.message || '')}">merge or PR</span>`;
+    if (card.finalized) return `<span class="tb-badge tb-badge--ready" title="${escapeAttr(run.message || '')}">${TaskBoard.finalizedLabel(card)}</span>`;
     const label = TaskBoard.inWorkflow(card) && TaskBoard.RUN_LABELS[run.status];
     if (!label) return '';
     return `<span class="tb-badge tb-badge--${run.status}" title="${escapeAttr(run.message || '')}">${label}</span>`;
@@ -457,7 +469,9 @@ const TaskBoard = {
 
   sessionInfoHtml(card, stage) {
     const name = card.title || (card.notes || '').trim().split('\n')[0];
-    const where = !stage ? '' : stage.finalize ? ' · Finalize' : ` · stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}`;
+    const where = !stage ? '' : stage.finalize ? ' · Finalize'
+      : stage.remote ? ` · remote stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}`
+      : ` · stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}`;
     const gitBranch = TaskBoard.gitBranchOf(card);
     const onBranch = gitBranch ? ` on branch <code>${escapeHtml(gitBranch)}</code>` : '';
     return `&#9638; This session runs the Task Board ticket <strong>${escapeHtml(name)}</strong>${where}${onBranch}. ${TaskBoard.badgeHtml(card)}`;
@@ -1097,8 +1111,10 @@ const TaskBoard = {
     if (card && TaskBoard.canDelete(card)) {
       buttons.push({ label: 'Delete', danger: true, onClick: () => TaskBoard.confirmDelete(card.id) });
     }
-    if (card && card.finalized) {
-      buttons.push({ label: 'Create PR', onClick: () => TaskBoard.land(card.id, 'pr') });
+    if (card && card.finalized && TaskBoard.remoteStagesOf(card).length) {
+      buttons.push({ label: 'Run remote workflow', primary: !card.worktree, onClick: () => TaskBoard.land(card.id, 'remote') });
+    }
+    if (card && card.finalized && card.worktree) {
       buttons.push({ label: 'Merge into ' + card.baseBranch, primary: true, onClick: () => TaskBoard.land(card.id, 'merge') });
     }
     if (editable) buttons.push({ label: card ? 'Save' : 'Add', primary: true, onClick: () => TaskBoard.save(card) });
@@ -1130,7 +1146,7 @@ const TaskBoard = {
     await TaskBoard.load();
   },
 
-  /** A Finalize ticket waiting on its branch: merge it into its base (action 'merge') or create a PR ('pr'). */
+  /** A Finalize ticket waiting there: merge its branch into its base (action 'merge') or run the remote workflow ('remote'). */
   async land(id, action) {
     try {
       await api('/api/task-board/cards/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
@@ -1263,7 +1279,10 @@ const TaskBoard = {
       toast(e.message, 'error');
       return;
     }
-    TaskBoard._wf = Object.assign({ slug, diff: false }, data, { stages: JSON.parse(JSON.stringify(data.stages)) });
+    TaskBoard._wf = Object.assign({ slug, diff: false }, data, {
+      stages: JSON.parse(JSON.stringify(data.stages)),
+      remoteStages: JSON.parse(JSON.stringify(data.remoteStages || []))
+    });
     TaskBoardFlow.prepare(TaskBoard._wf);
     TaskBoardFlow._zoom = 1;
     openModal({
@@ -1334,7 +1353,65 @@ const TaskBoard = {
       <div class="tbf">
         <div class="tbf-canvas" id="tbf-canvas">${TaskBoardFlow.svgHtml(wf, null)}</div>
         <div class="tbf-panel" id="tbf-panel">${TaskBoardFlow.panelHtml(wf)}</div>
+      </div>
+      <div id="tb-wf-remote">${TaskBoard.remoteHtml(wf)}</div>`;
+  },
+
+  /**
+   * The optional remote stages: run one after another by hand on a ticket waiting in Finalize, with
+   * the project's secrets in claude's environment. Pure, for tests.
+   */
+  remoteHtml(wf) {
+    const list = wf.remoteStages || [];
+    const types = s => [['skill', 'Skill'], ['agent', 'Agent'], ['prompt', 'Prompt'], ['workflow', 'Workflow']]
+      .map(([v, label]) => `<option value="${v}"${v === s.type ? ' selected' : ''}>${label}</option>`).join('');
+    const rows = list.map((s, i) => {
+      const ref = s.type === 'prompt' || s.type === 'workflow' ? '' : `<select aria-label="${s.type === 'skill' ? 'Skill' : 'Agent'}" onchange="TaskBoard.wfRemoteSet(${i}, 'ref', this.value)">${
+        TaskBoard.refOptions(wf.available || [], s).map(([v, label]) => `<option value="${escapeAttr(v)}"${v === s.ref ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')
+      }</select>`;
+      const placeholder = s.type === 'prompt' ? 'What Claude should do' : s.type === 'workflow' ? 'What the workflow should do' : 'Extra instructions (optional)';
+      return `<li class="tb-wf-remote-row">
+          <span class="tb-wf-dim">${i + 1}.</span>
+          <input type="text" value="${escapeAttr(s.title)}" maxlength="40" placeholder="e.g. Push" aria-label="Stage name" oninput="TaskBoard.wfRemoteSet(${i}, 'title', this.value, true)">
+          <select aria-label="Type" onchange="TaskBoard.wfRemoteSet(${i}, 'type', this.value)">${types(s)}</select>
+          ${ref}
+          <textarea rows="2" placeholder="${placeholder}" aria-label="Prompt" oninput="TaskBoard.wfRemoteSet(${i}, 'prompt', this.value, true)">${escapeHtml(s.prompt)}</textarea>
+          <button class="btn btn-sm btn-danger" onclick="TaskBoard.wfRemoteRemove(${i})" title="Delete" aria-label="Delete remote stage ${i + 1}">&times;</button>
+        </li>`;
+    }).join('');
+    return `<div class="tb-wf-remote">
+        <h4>Remote stages (after Finalize)</h4>
+        <p class="tb-wf-dim">Optional. Run by hand on a ticket waiting in Finalize, one after another, then the ticket goes to Done. Only these stages get the project's secrets (Project → Settings).</p>
+        ${rows ? `<ol class="tb-wf-remote-list">${rows}</ol>` : ''}
+        <button class="btn btn-sm" onclick="TaskBoard.wfRemoteAdd()"${list.length >= 10 ? ' disabled' : ''}>+ Add remote stage</button>
       </div>`;
+  },
+
+  renderRemote() {
+    const el = document.getElementById('tb-wf-remote');
+    if (el && TaskBoard._wf) el.innerHTML = TaskBoard.remoteHtml(TaskBoard._wf);
+  },
+
+  /** Typing (quiet) changes the model only, so the field keeps focus. */
+  wfRemoteSet(i, field, value, quiet) {
+    const wf = TaskBoard._wf;
+    const s = wf.remoteStages[i];
+    s[field] = value;
+    if (field === 'type') {
+      const first = wf.available.find(a => a.kind === value);
+      s.ref = value === 'prompt' || value === 'workflow' ? '' : (first ? first.name : '');
+    }
+    if (!quiet) TaskBoard.renderRemote();
+  },
+
+  wfRemoteAdd() {
+    TaskBoard._wf.remoteStages.push({ id: TaskBoard.newStageId(), title: '', type: 'prompt', ref: '', prompt: '' });
+    TaskBoard.renderRemote();
+  },
+
+  wfRemoteRemove(i) {
+    TaskBoard._wf.remoteStages.splice(i, 1);
+    TaskBoard.renderRemote();
   },
 
   /** Whether two stage lists are the same workflow; box positions are ignored. Pure, for tests. */
@@ -1511,7 +1588,7 @@ const TaskBoard = {
   async saveWorkflow() {
     const wf = TaskBoard._wf;
     try {
-      await api('/api/task-board/lanes/' + encodeURIComponent(wf.slug) + '/workflow', { method: 'PUT', body: { stages: wf.stages } });
+      await api('/api/task-board/lanes/' + encodeURIComponent(wf.slug) + '/workflow', { method: 'PUT', body: { stages: wf.stages, remoteStages: wf.remoteStages } });
     } catch (e) {
       toast(e.message, 'error');
       return false;

@@ -80,7 +80,8 @@ All projects on one board, one lane per project, showing the project's current g
 - **Workflows** — stages between Ready and Done built from the project's skills and agents; draw them as a diagram with conditions and loop limits; save, load, export and import workflows.
 - **Tickets run by themselves** — Ready starts a background Claude session that works through the stages; it waits when it needs your input. A type icon (bug, feature, question, other) shows on each card.
 - **Parallel lanes** — several tickets at once (3 by default, set in CM Settings); in a git project each gets its own worktree and branch.
-- **Finalize** — runs the project's tests; a worktree ticket then waits for you to Merge (no squash) or Create PR.
+- **Finalize** — runs the project's tests; a worktree ticket then waits for you to Merge (no squash) or run the remote stages.
+- **Remote stages and project secrets** — optional stages after Finalize (push, merge requests, notifications) you start by hand; only they get the project's API keys from Project → Settings, as environment variables.
 - **Follow-ups and to-dos** — drag a ticket back to ToDo to follow up; keep private to-dos on finished tickets and turn any into a new ticket.
 
 ### Token Usage

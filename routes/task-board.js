@@ -115,11 +115,9 @@ router.post('/cards/:id/merge', wrapRoute(async (req, res) => {
   send(res, result);
 }));
 
-/** POST /api/task-board/cards/:id/pr — push a Finalize ticket's branch and create a PR into its base; it goes to Done */
-router.post('/cards/:id/pr', wrapRoute(async (req, res) => {
-  const result = await runner.createPr(req.params.id);
-  clearWorktreeStatusCache();
-  send(res, result);
+/** POST /api/task-board/cards/:id/remote — run the lane's remote stages on a ticket waiting in Finalize; then it goes to Done */
+router.post('/cards/:id/remote', wrapRoute((req, res) => {
+  send(res, runner.runRemote(req.params.id));
 }));
 
 /**
@@ -169,9 +167,10 @@ router.get('/lanes/:slug/workflow', wrapRoute((req, res) => {
   send(res, board.getWorkflow(req.params.slug));
 }));
 
-/** PUT /api/task-board/lanes/:slug/workflow — { stages } */
+/** PUT /api/task-board/lanes/:slug/workflow — { stages, remoteStages? } (remote stages kept when left out) */
 router.put('/lanes/:slug/workflow', wrapRoute((req, res) => {
-  send(res, board.saveWorkflow(req.params.slug, (req.body || {}).stages));
+  const body = req.body || {};
+  send(res, board.saveWorkflow(req.params.slug, body.stages, body.remoteStages));
 }));
 
 /** POST /api/task-board/lanes/:slug/workflow/dismiss — keep the stages after a skill change */

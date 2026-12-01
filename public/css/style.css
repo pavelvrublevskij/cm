@@ -7455,6 +7455,46 @@ body.git-split-dragging {
   gap: 8px;
   margin: 8px 0 12px;
 }
+.tb-wf-remote {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.tb-wf-remote h4 {
+  margin: 0 0 4px;
+}
+.tb-wf-remote-list {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.tb-wf-remote-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.tb-wf-remote-row input {
+  width: 140px;
+}
+.tb-wf-remote-row textarea {
+  flex: 1;
+  min-width: 0;
+}
+.proj-secrets-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.proj-secrets-row code {
+  flex: 1;
+}
+.proj-secrets-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
 .tb-card--line {
   display: flex;
   align-items: center;
