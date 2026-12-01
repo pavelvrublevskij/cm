@@ -7481,20 +7481,6 @@ body.git-split-dragging {
   flex: 1;
   min-width: 0;
 }
-.proj-secrets-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-.proj-secrets-row code {
-  flex: 1;
-}
-.proj-secrets-add {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
 .tb-card--line {
   display: flex;
   align-items: center;
