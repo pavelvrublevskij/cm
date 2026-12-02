@@ -77,11 +77,13 @@ function FakeTerminal() {
   this.cols = 80;
   this.rows = 24;
   this.written = [];
+  this.unicode = {};
 }
 FakeTerminal.prototype.loadAddon = function () {};
 FakeTerminal.prototype.open = function () {};
 FakeTerminal.prototype.write = function (d) { this.written.push(d); };
 FakeTerminal.prototype.focus = function () { harness.focused++; };
+FakeTerminal.prototype.refresh = function () {};
 FakeTerminal.prototype.onData = function () { return { dispose() {} }; };
 FakeTerminal.prototype.attachCustomKeyEventHandler = function () {};
 FakeTerminal.prototype.hasSelection = function () { return false; };
@@ -115,7 +117,7 @@ const context = vm.createContext({
       return [];
     },
   },
-  window: { Terminal: FakeTerminal, FitAddon: { FitAddon: FakeFit } },
+  window: { Terminal: FakeTerminal, FitAddon: { FitAddon: FakeFit }, Unicode11Addon: { Unicode11Addon: function () {} } },
   location: { protocol: 'http:', host: '127.0.0.1:3000' },
   WebSocket: FakeWebSocket,
   ResizeObserver: undefined,
@@ -305,13 +307,13 @@ beforeEach(() => {
   harness.detailError = null;
   harness.logPages = [{
     commits: [
-      { sha: 'abc1234', subject: 'Add a thing', author: 'Pavel', when: '2 hours ago', refs: ['HEAD -> main', 'origin/main'], isMerge: false },
-      { sha: 'def5678', subject: 'Merge branch side', author: 'Pavel', when: '3 hours ago', refs: [], isMerge: true },
+      { sha: 'abc1234', subject: 'Add a thing', author: 'Alice', when: '2 hours ago', refs: ['HEAD -> main', 'origin/main'], isMerge: false },
+      { sha: 'def5678', subject: 'Merge branch side', author: 'Alice', when: '3 hours ago', refs: [], isMerge: true },
     ],
     done: true,
   }];
   harness.commitDetail = {
-    sha: 'abc1234full', author: 'Pavel', email: 'p@example.com', date: 'Tue Aug 19 2026',
+    sha: 'abc1234full', author: 'Alice', email: 'p@example.com', date: 'Tue Aug 19 2026',
     when: '2 hours ago', subject: 'Add a thing', body: 'the body of the message',
     files: [{ status: 'M', path: 'lib/git.js' }, { status: 'A', path: 'lib/new.js' }],
   };
@@ -1540,7 +1542,7 @@ test('commits render with their sha, subject, author and age', async () => {
   const html = el('git-history-body').innerHTML;
   assert.match(html, /abc1234/);
   assert.match(html, /Add a thing/);
-  assert.match(html, /Pavel/);
+  assert.match(html, /Alice/);
   assert.match(html, /2 hours ago/);
 });
 

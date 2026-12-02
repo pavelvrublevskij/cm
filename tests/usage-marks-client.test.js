@@ -75,7 +75,7 @@ test('fmtPct colors a drop as good and a rise as bad', () => {
 test('scopeName is Global for global marks and the project folder name otherwise', () => {
   assert.strictEqual(UsageMarks.scopeName({ project: null }), 'Global');
   assert.strictEqual(UsageMarks.scopeName({ project: 'C--x-cm', projectName: 'C:\\Users\\me\\code\\cm' }), 'cm');
-  assert.strictEqual(UsageMarks.scopeName({ project: 'x', projectName: '/home/me/bosh' }), 'bosh');
+  assert.strictEqual(UsageMarks.scopeName({ project: 'x', projectName: '/home/me/demo-app' }), 'demo-app');
 });
 
 test('flagText shows scope and title, cut to 40 characters', () => {
@@ -88,11 +88,11 @@ test('flagText shows scope and title, cut to 40 characters', () => {
 test('tooltipHtml shows date, scope badge, title and description, escaped', () => {
   const html = UsageMarks.tooltipHtml([
     { date: '2026-03-02', title: 'New <skill>', description: 'Code optimization', project: null },
-    { date: '2026-03-02', title: 'Proj mark', description: '', project: 'x', projectName: '/home/me/bosh' }
+    { date: '2026-03-02', title: 'Proj mark', description: '', project: 'x', projectName: '/home/me/demo-app' }
   ]);
   assert.match(html, /2026-03-02 <span class="mark-tip-scope mark-tip-global">Global<\/span> New &lt;skill&gt;/);
   assert.match(html, /<div class="mark-tip-desc">Code optimization<\/div>/);
-  assert.match(html, /<span class="mark-tip-scope">bosh<\/span> Proj mark/);
+  assert.match(html, /<span class="mark-tip-scope">demo-app<\/span> Proj mark/);
   assert.strictEqual((html.match(/mark-tip-desc/g) || []).length, 1);
 });
 
@@ -142,4 +142,32 @@ test('windowHint spells out the days a window compares', () => {
 test('tooltipHtml leaves out the impact block when it is unknown', () => {
   const html = UsageMarks.tooltipHtml([{ date: '2026-03-02', title: 'A', description: '', project: null }]);
   assert.ok(!html.includes('mark-tip-impact'));
+});
+
+test('the mark editor Scope uses the shared project select: Global first, only projects with usage', () => {
+  let call = null;
+  let modal = null;
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formRow: (...h) => h.join(''),
+    document: { getElementById: () => ({ addEventListener() {}, value: '' }) },
+    setTimeout: () => {},
+    formGroup: (label, html) => `<label>${label}</label>${html}`,
+    Projects: { selectHtml: (...args) => { call = args; return '<select id="mark-project"></select>'; } }
+  });
+  Object.assign(context.Usage, {
+    currentProjects: new Map([['p1', '/x/p1']]),
+    allProjects: [{ slug: 'p1', name: '/x/p1' }],
+    projectExtras: () => [{ slug: 'p1', label: 'p1', title: '/x/p1' }]
+  });
+  UsageMarks.updateWindowHint = () => {};
+  UsageMarks.openEditor();
+  assert.match(modal.body, /<label>Scope<\/label><select id="mark-project">/);
+  const [id, selected, opts] = call;
+  assert.strictEqual(id, 'mark-project');
+  assert.strictEqual(selected, 'p1');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(opts.leading)), [['', 'Global (all projects)']]);
+  assert.strictEqual(opts.extra.length, 1);
+  assert.ok(opts.filter('p1'));
+  assert.ok(!opts.filter('idle'));
 });

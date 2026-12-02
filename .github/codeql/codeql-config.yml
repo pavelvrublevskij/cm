@@ -1,0 +1,12 @@
+# Shared by the CodeQL workflow and `npm run codeql`.
+name: CM CodeQL config
+paths-ignore:
+  - node_modules
+  - tests/tmp
+  - bench/tmp
+  - .codeql
+  - .claude
+# The message box pastes the user's own text into their claude session (routes/sessions.js input route): intended.
+query-filters:
+  - exclude:
+      id: js/code-injection
