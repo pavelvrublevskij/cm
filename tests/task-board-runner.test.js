@@ -1400,7 +1400,7 @@ test('every hook event of a ticket session is forwarded for the message box; onl
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
 });
 
-// --- Remote stages (run by hand after Finalize, with the project's secrets) ---
+// --- Remote stages (run by hand after Finalize) ---
 
 async function setRemoteLane(slug, local, remote, parallel = false) {
   await request(app).put('/api/task-board/lanes/' + slug).send({ parallel });
@@ -1421,10 +1421,6 @@ async function plainTicketToFinalize() {
   return cardOf(card.id);
 }
 
-function clearSecrets() {
-  fs.rmSync(paths.PROJECT_SECRETS_FILE, { force: true });
-}
-
 test('remote stages are saved with the workflow, validated, and kept when a save leaves them out', async () => {
   const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
   assert.deepStrictEqual(saved.remoteStages.map(s => [s.title, s.type, s.prompt]), [['Push', 'prompt', 'Remote Push'], ['Notify', 'prompt', 'Remote Notify']]);
@@ -1437,12 +1433,9 @@ test('remote stages are saved with the workflow, validated, and kept when a save
   assert.strictEqual((await request(app).get(`/api/task-board/lanes/${SLUG}/workflow`)).body.remoteStages.length, 2);
 });
 
-test('with remote stages a ticket waits in Finalize; Run remote resumes its session with the secrets, runs each stage, then Done', async () => {
-  clearSecrets();
+test('with remote stages a ticket waits in Finalize; Run remote resumes its session, runs each stage, then Done', async () => {
   await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
-  await request(app).put(`/api/project-secrets/${SLUG}/GITLAB_API_KEY`).send({ value: 'glpat-xyz' });
   const card = await plainTicketToFinalize();
-  assert.strictEqual(spawned[0].opts.env.GITLAB_API_KEY, undefined, 'local stages never get the secrets');
   assert.deepStrictEqual([card.column, card.finalized, card.run.message], ['finalize', true, 'Ready: run the remote workflow']);
   assert.ok(spawned[0].entry.terminated);
   assert.strictEqual((await request(app).get('/api/task-board/attention')).body.inProgress, 0);
@@ -1451,14 +1444,14 @@ test('with remote stages a ticket waits in Finalize; Run remote resumes its sess
   assert.strictEqual(res.status, 200, JSON.stringify(res.body));
   assert.deepStrictEqual([res.body.card.finalized, res.body.card.remoteStage, res.body.card.run.message], [false, 0, 'Remote 1/2: Push']);
   assert.strictEqual(spawned.length, 2);
-  assert.strictEqual(spawned[1].opts.env.GITLAB_API_KEY, 'glpat-xyz');
+  assert.deepStrictEqual(Object.keys(spawned[1].opts.env).sort(), ['CM_BOARD_CARD', 'CM_BOARD_TOKEN', 'CM_BOARD_URL'], 'no secrets in the env');
   assert.deepStrictEqual(spawned[1].opts.args.slice(-2), ['--resume', SID]);
   assert.strictEqual((await request(app).post(`/api/task-board/cards/${card.id}/remote`)).status, 400, 'only once');
 
   await hook(1, 'SessionStart', { sessionId: SID });
   const first = pasted(spawned[1].entry)[0];
   assert.match(first, /^\[Task Board · remote stage 1\/2: Push\]\n\nRemote Push/);
-  assert.match(first, /environment variables: GITLAB_API_KEY\. Refer to them only by name/);
+  assert.ok(!/secret|environment variable/i.test(first));
   assert.ok(!first.includes('never push'));
   assert.deepStrictEqual((await request(app).get('/api/task-board/session/' + SID)).body.stage, { remote: true, index: 0, total: 2, title: 'Push' });
 
@@ -1469,9 +1462,6 @@ test('with remote stages a ticket waits in Finalize; Run remote resumes its sess
   const done = await cardOf(card.id);
   assert.deepStrictEqual([done.column, done.finalized, done.remoteStage, done.run.message], ['done', false, undefined, 'Remote workflow finished']);
   assert.ok(spawned[1].entry.terminated);
-  const all = spawned.flatMap(s => pasted(s.entry)).join('\n') + fs.readFileSync(paths.TASK_BOARD_FILE, 'utf-8');
-  assert.ok(!all.includes('glpat-xyz'), 'the value is in no message and not on the board');
-  clearSecrets();
 });
 
 test('stopping a remote run leaves the ticket waiting in Finalize, ready to run again', async () => {
@@ -1497,24 +1487,20 @@ test('without remote stages a plain ticket goes straight to Done; Run remote and
   assert.strictEqual(runner.createPr, undefined);
 });
 
-test('on start-up, a ticket in a remote stage resumes it with the secrets', async () => {
-  clearSecrets();
+test('on start-up, a ticket in a remote stage resumes it', async () => {
   await setRemoteLane(SLUG, ['Plan'], ['Push']);
-  await request(app).put(`/api/project-secrets/${SLUG}/JIRA_API_KEY`).send({ value: 'jira-1' });
   const card = await plainTicketToFinalize();
   await request(app).post(`/api/task-board/cards/${card.id}/remote`);
   runner._reset();
   spawned = [];
   startDriver();
   assert.strictEqual(spawned.length, 1);
-  assert.strictEqual(spawned[0].opts.env.JIRA_API_KEY, 'jira-1');
   assert.deepStrictEqual(spawned[0].opts.args.slice(-2), ['--resume', SID]);
   await hook(0, 'SessionStart', { sessionId: SID });
   const text = pasted(spawned[0].entry)[0];
   assert.match(text, /CM was restarted/);
   assert.match(text, /\[Task Board · remote stage 1\/1: Push\]/);
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
-  clearSecrets();
 });
 
 test('a worktree ticket of a lane with remote stages can be merged or run remotely in its worktree', async () => {
