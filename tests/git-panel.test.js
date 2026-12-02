@@ -307,13 +307,13 @@ beforeEach(() => {
   harness.detailError = null;
   harness.logPages = [{
     commits: [
-      { sha: 'abc1234', subject: 'Add a thing', author: 'Pavel', when: '2 hours ago', refs: ['HEAD -> main', 'origin/main'], isMerge: false },
-      { sha: 'def5678', subject: 'Merge branch side', author: 'Pavel', when: '3 hours ago', refs: [], isMerge: true },
+      { sha: 'abc1234', subject: 'Add a thing', author: 'Alice', when: '2 hours ago', refs: ['HEAD -> main', 'origin/main'], isMerge: false },
+      { sha: 'def5678', subject: 'Merge branch side', author: 'Alice', when: '3 hours ago', refs: [], isMerge: true },
     ],
     done: true,
   }];
   harness.commitDetail = {
-    sha: 'abc1234full', author: 'Pavel', email: 'p@example.com', date: 'Tue Aug 19 2026',
+    sha: 'abc1234full', author: 'Alice', email: 'p@example.com', date: 'Tue Aug 19 2026',
     when: '2 hours ago', subject: 'Add a thing', body: 'the body of the message',
     files: [{ status: 'M', path: 'lib/git.js' }, { status: 'A', path: 'lib/new.js' }],
   };
@@ -1542,7 +1542,7 @@ test('commits render with their sha, subject, author and age', async () => {
   const html = el('git-history-body').innerHTML;
   assert.match(html, /abc1234/);
   assert.match(html, /Add a thing/);
-  assert.match(html, /Pavel/);
+  assert.match(html, /Alice/);
   assert.match(html, /2 hours ago/);
 });
 

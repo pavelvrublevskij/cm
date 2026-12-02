@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 
 test('a worktree under .claude/worktrees maps to its project', () => {
-  assert.strictEqual(Sessions._newSessionSlug('C--code-bosh--claude-worktrees-cm-361800a5'), 'C--code-bosh');
+  assert.strictEqual(Sessions._newSessionSlug('C--code-demo-app--claude-worktrees-cm-361800a5'), 'C--code-demo-app');
   assert.strictEqual(Sessions._newSessionSlug('-home-u-app--claude-worktrees-cm-1'), '-home-u-app');
 });
 
@@ -47,21 +47,21 @@ test('a worktree of a subfolder project (not grouped with it) maps to that subfo
 });
 
 test('a worktree inside another worktree maps to the top project', () => {
-  assert.strictEqual(Sessions._newSessionSlug('C--code-bosh--claude-worktrees-a--claude-worktrees-b'), 'C--code-bosh');
+  assert.strictEqual(Sessions._newSessionSlug('C--code-demo-app--claude-worktrees-a--claude-worktrees-b'), 'C--code-demo-app');
 });
 
 test('a normal project and a nested non-worktree project stay unchanged', () => {
-  assert.strictEqual(Sessions._newSessionSlug('C--code-bosh'), 'C--code-bosh');
-  assert.strictEqual(Sessions._newSessionSlug('C--code-bosh-linked'), 'C--code-bosh-linked');
+  assert.strictEqual(Sessions._newSessionSlug('C--code-demo-app'), 'C--code-demo-app');
+  assert.strictEqual(Sessions._newSessionSlug('C--code-demo-app-linked'), 'C--code-demo-app-linked');
 });
 
 test('a new browser session for a worktree starts in the parent project', async () => {
-  await Sessions.newSessionBrowser('C--code-bosh--claude-worktrees-cm-361800a5');
-  assert.deepStrictEqual(harness.navigations, [['session-detail', 'C--code-bosh']]);
-  assert.deepStrictEqual(harness.calls.map(c => c[0]), ['/api/projects/C--code-bosh/sessions']);
+  await Sessions.newSessionBrowser('C--code-demo-app--claude-worktrees-cm-361800a5');
+  assert.deepStrictEqual(harness.navigations, [['session-detail', 'C--code-demo-app']]);
+  assert.deepStrictEqual(harness.calls.map(c => c[0]), ['/api/projects/C--code-demo-app/sessions']);
 });
 
 test('a new OS terminal session for a worktree starts in the parent project', async () => {
-  await Sessions.newSessionOS('C--code-bosh--claude-worktrees-cm-361800a5');
-  assert.deepStrictEqual(harness.calls, [['/api/projects/C--code-bosh/sessions/new', 'POST']]);
+  await Sessions.newSessionOS('C--code-demo-app--claude-worktrees-cm-361800a5');
+  assert.deepStrictEqual(harness.calls, [['/api/projects/C--code-demo-app/sessions/new', 'POST']]);
 });
