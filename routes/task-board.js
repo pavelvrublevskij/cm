@@ -85,6 +85,11 @@ router.post('/cards/:id/stop', wrapRoute((req, res) => {
   send(res, runner.stop(req.params.id));
 }));
 
+/** POST /api/task-board/cards/:id/resend — paste the stage message claude did not get again */
+router.post('/cards/:id/resend', wrapRoute((req, res) => {
+  send(res, runner.resend(req.params.id));
+}));
+
 /** POST /api/task-board/cards/:id/reveal — the ticket's session is being opened: list it like any running session */
 router.post('/cards/:id/reveal', wrapRoute((req, res) => {
   send(res, runner.reveal(req.params.id));

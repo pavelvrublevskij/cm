@@ -278,3 +278,16 @@ test('check keeps stages whose skill is missing and reports them; broken stages 
   assert.strictEqual((await request(app).post(url).send({ stages: [{ title: '', type: 'prompt', prompt: 'x' }] })).status, 400);
   assert.strictEqual((await request(app).post(url).send({ stages: [{ title: 'No ref', type: 'skill', ref: ' ' }] })).status, 400);
 });
+
+test('a skill with disable-model-invocation is marked as not model-invocable', () => {
+  const dir = path.join(PROJECT_ROOT, '.claude', 'skills', 'qa-note');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: qa-note\ndescription: Write a QA note\ndisable-model-invocation: true\n---\nbody');
+  try {
+    const skills = wf.availableFor(SLUG).filter(a => a.kind === 'skill');
+    assert.strictEqual(skills.find(a => a.name === 'qa-note').modelInvocable, false);
+    assert.strictEqual(skills.find(a => a.name === 'writing-plans').modelInvocable, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

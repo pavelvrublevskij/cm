@@ -1806,3 +1806,28 @@ test('the workflow editor lists the remote stages, each with name, type, skill a
   assert.match(TaskBoard.workflowHtml(Object.assign({}, WF, { remoteStages: [] })), /id="tb-wf-remote"/);
   assert.doesNotMatch(TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [] })), /tb-wf-remote-list/);
 });
+
+test('a skill stage whose skill only the user can run warns in the stage panel and the remote list', () => {
+  const available = [{ kind: 'skill', name: 'qa-note', source: 'project', modelInvocable: false }, { kind: 'skill', name: 'plans', source: 'project', modelInvocable: true }];
+  const stage = { id: 's-a', title: 'QA', type: 'skill', ref: 'qa-note', prompt: '' };
+  const wf = { slug: 'p', stages: [stage], available, missing: [], sel: { node: 's-a' } };
+  assert.match(Flow.panelHtml(wf), /Claude cannot run this skill/);
+  assert.ok(!Flow.panelHtml(Object.assign({}, wf, { stages: [Object.assign({}, stage, { ref: 'plans' })] })).includes('Claude cannot run this skill'));
+  assert.match(TaskBoard.remoteHtml({ remoteStages: [stage], available }), /Claude cannot run this skill/);
+});
+
+test('a card whose stage message was not sent says so with Send again', () => {
+  const card = { id: 'c1', title: 'T', notes: '', project: 'p', column: 's-a', run: { status: 'needs_input', message: 'The message was not sent', unsent: true } };
+  const html = TaskBoard.cardHtml(card, null, false);
+  assert.match(html, /tb-card-unsent/);
+  assert.match(html, />not sent</);
+  assert.match(html, /TaskBoard\.land\('c1', 'resend'\)">Send again/);
+  const plainCard = TaskBoard.cardHtml(Object.assign({}, card, { run: { status: 'needs_input', message: 'x' } }), null, false);
+  assert.ok(!plainCard.includes('Send again'));
+});
+
+test('the session banner names Finalize after the last stage on the path', () => {
+  const card = { id: 'c1', title: 'T', notes: '', column: 's-a', run: { status: 'running' } };
+  assert.match(TaskBoard.sessionInfoHtml(card, { index: 4, total: 5, last: true, title: 'QA note' }), /stage 5\/5: QA note → Finalize/);
+  assert.ok(!TaskBoard.sessionInfoHtml(card, { index: 0, total: 5, last: false, title: 'Plan' }).includes('Finalize'));
+});

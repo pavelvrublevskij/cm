@@ -170,6 +170,7 @@ const TaskBoard = {
     if (card.finalized) return `<span class="tb-badge tb-badge--ready" title="${escapeAttr(run.message || '')}">${TaskBoard.finalizedLabel(card)}</span>`;
     const label = TaskBoard.inWorkflow(card) && TaskBoard.RUN_LABELS[run.status];
     if (!label) return '';
+    if (run.unsent) return `<span class="tb-badge tb-badge--needs_input tb-badge--unsent" title="${escapeAttr(run.message || '')}">not sent</span>`;
     return `<span class="tb-badge tb-badge--${run.status}" title="${escapeAttr(run.message || '')}">${label}</span>`;
   },
 
@@ -471,7 +472,7 @@ const TaskBoard = {
     const name = card.title || (card.notes || '').trim().split('\n')[0];
     const where = !stage ? '' : stage.finalize ? ' · Finalize'
       : stage.remote ? ` · remote stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}`
-      : ` · stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}`;
+      : ` · stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}${stage.last ? ' → Finalize' : ''}`;
     const gitBranch = TaskBoard.gitBranchOf(card);
     const onBranch = gitBranch ? ` on branch <code>${escapeHtml(gitBranch)}</code>` : '';
     return `&#9638; This session runs the Task Board ticket <strong>${escapeHtml(name)}</strong>${where}${onBranch}. ${TaskBoard.badgeHtml(card)}`;
@@ -762,8 +763,17 @@ const TaskBoard = {
         ${gitBranch ? `<div class="tb-card-git" title="Ticket branch${card.baseBranch ? ', branched from ' + escapeAttr(card.baseBranch) : ''}">&#5833; ${escapeHtml(gitBranch)}${card.baseBranch ? ' &larr; ' + escapeHtml(card.baseBranch) : ''}</div>` : ''}
         ${TaskBoard.worktreeHtml(card)}
         ${branch}
-        ${message ? `<div class="tb-card-run">${escapeHtml(message)}</div>` : ''}
+        ${TaskBoard.unsentHtml(card) || (message ? `<div class="tb-card-run">${escapeHtml(message)}</div>` : '')}
         ${TaskBoard.memoIconHtml(card)}
+      </div>`;
+  },
+
+  /** A stage or Finalize message claude did not get: said plainly, with Send again. */
+  unsentHtml(card) {
+    if (!(card.run && card.run.unsent && TaskBoard.inWorkflow(card))) return '';
+    return `<div class="tb-card-unsent">
+        <span>${escapeHtml(card.run.message)}</span>
+        <button class="btn btn-sm" onclick="event.stopPropagation(); TaskBoard.land('${escapeAttr(card.id)}', 'resend')">Send again</button>
       </div>`;
   },
 
@@ -1308,6 +1318,13 @@ const TaskBoard = {
     return s.type === 'prompt' || s.type === 'workflow' ? s.type + ': ' + s.prompt.split('\n')[0] : s.type + ': ' + s.ref;
   },
 
+  /** A skill stage whose skill only the user can run (disable-model-invocation): it would stall. */
+  userOnlySkill(available, stage) {
+    return stage.type === 'skill' && (available || []).some(a => a.kind === 'skill' && a.name === stage.ref && a.modelInvocable === false);
+  },
+
+  USER_ONLY_WARNING: 'Claude cannot run this skill (only the user can), so the stage would stall. Pick another skill or use a prompt.',
+
   refOptions(available, stage) {
     const list = available.filter(a => a.kind === stage.type)
       .map(a => [a.name, a.name + ' · ' + a.source]);
@@ -1375,6 +1392,7 @@ const TaskBoard = {
           <input type="text" value="${escapeAttr(s.title)}" maxlength="40" placeholder="e.g. Push" aria-label="Stage name" oninput="TaskBoard.wfRemoteSet(${i}, 'title', this.value, true)">
           <select aria-label="Type" onchange="TaskBoard.wfRemoteSet(${i}, 'type', this.value)">${types(s)}</select>
           ${ref}
+          ${TaskBoard.userOnlySkill(wf.available, s) ? `<span class="tbf-warn">${escapeHtml(TaskBoard.USER_ONLY_WARNING)}</span>` : ''}
           <textarea rows="2" placeholder="${placeholder}" aria-label="Prompt" oninput="TaskBoard.wfRemoteSet(${i}, 'prompt', this.value, true)">${escapeHtml(s.prompt)}</textarea>
           <button class="btn btn-sm btn-danger" onclick="TaskBoard.wfRemoteRemove(${i})" title="Delete" aria-label="Delete remote stage ${i + 1}">&times;</button>
         </li>`;
