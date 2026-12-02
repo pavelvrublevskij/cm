@@ -146,16 +146,30 @@ const TaskBoard = {
    * The closed mark (with why, on hover), the countdown of a ticket waiting in Ready, or the live
    * run status of a ticket in the workflow.
    */
-  /** The lane's remote stages, run by hand on a ticket waiting in Finalize. */
+  /** The lane's Post-Finalize (remote) stages, run by hand on a ticket waiting in Finalize. */
   remoteStagesOf(card) {
     const lane = ((TaskBoard.board || {}).projects || {})[card.project];
     return (lane && lane.remoteStages) || [];
   },
 
-  /** What a ticket waiting in Finalize waits for: merge (a worktree ticket) and/or the remote workflow. */
+  /** A ticket running one of its lane's Post-Finalize stages (card.remoteStage is that stage's index). */
+  inPost(card) {
+    return card.column === 'finalize' && Number.isInteger(card.remoteStage);
+  },
+
+  /** Stations for a lane's Post-Finalize stages, after Finalize: id post:<i>, has(card) the ticket runs it. */
+  postStations(board, key) {
+    const list = ((board.projects || {})[key] || {}).remoteStages || [];
+    return list.map((s, i) => ({
+      id: 'post:' + i, title: s.title || s.id, post: true,
+      has: c => c.project === key && TaskBoard.inPost(c) && c.remoteStage === i
+    }));
+  },
+
+  /** What a ticket waiting in Finalize waits for: merge (a worktree ticket) and/or the Post-Finalize workflow. */
   finalizedLabel(card) {
     const remote = TaskBoard.remoteStagesOf(card).length > 0;
-    return card.worktree && remote ? 'merge or remote' : card.worktree ? 'merge' : 'remote';
+    return card.worktree && remote ? 'merge or Post-Finalize' : card.worktree ? 'merge' : 'Post-Finalize';
   },
 
   badgeHtml(card, now = Date.now(), delay = TaskBoard.board.readyDelayMs || 30000) {
@@ -471,7 +485,7 @@ const TaskBoard = {
   sessionInfoHtml(card, stage) {
     const name = card.title || (card.notes || '').trim().split('\n')[0];
     const where = !stage ? '' : stage.finalize ? ' · Finalize'
-      : stage.remote ? ` · remote stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}`
+      : stage.remote ? ` · Post-Finalize stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}`
       : ` · stage ${stage.index + 1}/${stage.total}: ${escapeHtml(stage.title)}${stage.last ? ' → Finalize' : ''}`;
     const gitBranch = TaskBoard.gitBranchOf(card);
     const onBranch = gitBranch ? ` on branch <code>${escapeHtml(gitBranch)}</code>` : '';
@@ -591,8 +605,9 @@ const TaskBoard = {
   },
 
   /**
-   * A lane's columns: fixed ones around its workflow stages, or a placeholder while it has none.
-   * Compact mode folds the stages into one "In progress" column.
+   * A lane's columns: fixed ones around its workflow stages, or a placeholder while it has none, and
+   * its Post-Finalize stages between Finalize and Done. Compact mode folds the stages into one
+   * "In progress" column and the Post-Finalize stages into one "Post-Finalize" column.
    */
   laneColumns(board, key, compact) {
     const lane = (board.projects || {})[key];
@@ -602,7 +617,9 @@ const TaskBoard = {
     else if (compact) middle = [{ id: '', title: 'In progress', inProgress: true }];
     else middle = stages.map(s => ({ id: s.id, title: s.title || s.id, stage: true }));
     const fixed = id => ({ id, title: TaskBoard.COLUMN_TITLES[id] });
-    return [fixed('todo'), fixed('ready')].concat(middle, [fixed('finalize'), fixed('done')]);
+    let post = TaskBoard.postStations(board, key);
+    if (compact && post.length) post = [{ id: 'post', title: 'Post-Finalize', post: true, has: c => c.project === key && TaskBoard.inPost(c) }];
+    return [fixed('todo'), fixed('ready')].concat(middle, [fixed('finalize')], post, [fixed('done')]);
   },
 
   canMove(card, column) {
@@ -828,6 +845,7 @@ const TaskBoard = {
         ${projectBranch ? TaskBoard.laneBranchHtml(key, projectBranch, cards) : ''}
         <span class="git-count-badge">${cards.length}</span>
         <button class="btn btn-sm tb-workflow-btn" onclick="TaskBoard.openWorkflow('${k}')">Workflow${stages.length ? ' · ' + stages.length : ''}</button>
+        ${TaskBoard.postButtonHtml(lane, k)}
         <div class="action-menu tb-new-session">
           <button class="btn btn-sm" onclick="event.stopPropagation(); Sessions.toggleActionMenu(this)">New Session <span class="dd-arrow"></span></button>
           <div class="action-menu-panel">
@@ -847,14 +865,17 @@ const TaskBoard = {
             <div class="tb-col-empty">No workflow yet</div>
             <button class="btn btn-sm tb-add" onclick="TaskBoard.openWorkflow('${k}')">Set up</button></div>`;
       }
-      const list = col.inProgress
-        ? cards.filter(c => stages.some(s => s.id === c.column))
+      const list = col.post ? cards.filter(col.has)
+        : col.inProgress ? cards.filter(c => stages.some(s => s.id === c.column))
+        : col.id === 'finalize' ? cards.filter(c => c.column === 'finalize' && !TaskBoard.inPost(c))
         : cards.filter(c => c.column === col.id);
       const add = col.id === 'todo'
         ? `<button class="btn btn-sm tb-add" onclick="TaskBoard.openEditor(null, '${escapeAttr(key)}')">+ Ticket</button>`
         : '';
-      return `<div class="tb-col${col.stage ? ' tb-col--stage' : ''}" data-lane="${escapeAttr(key)}" data-column="${escapeAttr(col.id)}"
-          ondragover="TaskBoard.onDragOver(event)" ondragleave="TaskBoard.onDragLeave(event)" ondrop="TaskBoard.onDrop(event)">
+      // A Post-Finalize column only shows progress: tickets are not dropped there.
+      const drop = col.post ? ''
+        : ` data-lane="${escapeAttr(key)}" data-column="${escapeAttr(col.id)}" ondragover="TaskBoard.onDragOver(event)" ondragleave="TaskBoard.onDragLeave(event)" ondrop="TaskBoard.onDrop(event)"`;
+      return `<div class="tb-col${col.stage || col.post ? ' tb-col--stage' : ''}${col.post ? ' tb-col--post' : ''}"${drop}>
           <div class="tb-col-head">${escapeHtml(col.title)} <span class="tb-col-count">${list.length}</span></div>
           <div class="tb-col-cards">${list.map(c => TaskBoard.cardHtml(c, col.inProgress ? stages : null, compact)).join('')}</div>
           ${add}
@@ -891,12 +912,12 @@ const TaskBoard = {
     return TaskBoard.chipsHtml(keys, hidden, view === 'radar') + body;
   },
 
-  /** A lane's stations in order: ToDo, Ready, its stages, Finalize, Done. */
+  /** A lane's stations in order: ToDo, Ready, its stages, Finalize, its Post-Finalize stages, Done. */
   stations(board, key) {
     const stages = ((board.projects || {})[key] || {}).stages || [];
     const fixed = id => ({ id, title: TaskBoard.COLUMN_TITLES[id] });
     return [fixed('todo'), fixed('ready')]
-      .concat(stages.map(s => ({ id: s.id, title: s.title || s.id, stage: s })), [fixed('finalize'), fixed('done')]);
+      .concat(stages.map(s => ({ id: s.id, title: s.title || s.id, stage: s })), [fixed('finalize')], TaskBoard.postStations(board, key), [fixed('done')]);
   },
 
   /** What a ticket is doing, for its colour: closed, starting (Ready), a run status, ready (merge or PR), done or idle. */
@@ -931,6 +952,7 @@ const TaskBoard = {
         ${projectBranch ? TaskBoard.laneBranchHtml(key, projectBranch, cards) : ''}
         <span class="git-count-badge">${cards.length}</span>
         <button class="btn btn-sm tb-workflow-btn" onclick="TaskBoard.openWorkflow('${k}')">Workflow${stages ? ' · ' + stages : ''}</button>
+        ${TaskBoard.postButtonHtml(board.projects[key], k)}
         <button class="btn btn-sm" onclick="TaskBoard.openEditor(null, '${k}')">+ Ticket</button>
       </div>`;
   },
@@ -948,7 +970,7 @@ const TaskBoard = {
     const W = TaskBoard.PL_STATION_W, Y = 46, n = stations.length;
     const x = i => i * W + W / 2;
     const index = id => stations.findIndex(s => s.id === (id === 'done' ? 'finalize' : id));
-    const at = stations.map(s => cards.filter(c => c.column === s.id));
+    const at = stations.map(s => cards.filter(s.has || (s.id === 'finalize' ? c => c.column === 'finalize' && !TaskBoard.inPost(c) : c => c.column === s.id)));
     const arcs = [];
     stations.forEach((s, i) => {
       if (!s.stage) return;
@@ -966,7 +988,7 @@ const TaskBoard = {
       const cls = statuses.some(TaskBoard.vizAlert) ? ' tb-pl-station--alert'
         : s.id !== 'ready' && statuses.some(st => st === 'running' || st === 'starting') ? ' tb-pl-station--live'
         : at[i].length ? ' tb-pl-station--busy' : '';
-      return `<g class="tb-pl-station${s.stage ? ' tb-pl-station--stage' : ''}${cls}">
+      return `<g class="tb-pl-station${s.stage || s.post ? ' tb-pl-station--stage' : ''}${cls}">
           <circle cx="${x(i)}" cy="${Y}" r="11"/>${at[i].length ? `<text x="${x(i)}" y="${Y + 4}" text-anchor="middle">${at[i].length}</text>` : ''}
         </g>`;
     }).join('');
@@ -974,12 +996,12 @@ const TaskBoard = {
         <line class="tb-pl-track${TaskBoard.vizLive(cards) ? ' tb-pl-track--live' : ''}" x1="${x(0)}" y1="${Y}" x2="${x(n - 1)}" y2="${Y}"/>
         ${arcs.join('')}${dots}
       </svg>`;
-    const cols = stations.map((s, i) => `<div class="tb-pl-col" data-lane="${escapeAttr(key)}" data-column="${escapeAttr(s.id)}"
-          ondragover="TaskBoard.onDragOver(event)" ondragleave="TaskBoard.onDragLeave(event)" ondrop="TaskBoard.onDrop(event)">
+    const cols = stations.map((s, i) => `<div class="tb-pl-col"${s.post ? '' : ` data-lane="${escapeAttr(key)}" data-column="${escapeAttr(s.id)}"
+          ondragover="TaskBoard.onDragOver(event)" ondragleave="TaskBoard.onDragLeave(event)" ondrop="TaskBoard.onDrop(event)"`}>
         <div class="tb-pl-name" title="${escapeAttr(s.title)}">${escapeHtml(s.title)}</div>
         <div class="tb-pl-tickets">${at[i].map(c => TaskBoard.vizTicketHtml(c)).join('')}</div>
       </div>`).join('');
-    const empty = n === 4 ? `<div class="tb-pl-empty">No workflow yet <button class="btn btn-sm" onclick="TaskBoard.openWorkflow('${escapeAttr(key)}')">Set up</button></div>` : '';
+    const empty = !((board.projects[key] || {}).stages || []).length ? `<div class="tb-pl-empty">No workflow yet <button class="btn btn-sm" onclick="TaskBoard.openWorkflow('${escapeAttr(key)}')">Set up</button></div>` : '';
     return `<section class="tb-lane tb-pl-lane" data-lane="${escapeAttr(key)}">${TaskBoard.vizHeadHtml(board, key, cards, true)}${empty}
         <div class="tb-pl-scroll"><div class="tb-pl-map" style="width:${n * W}px">${svg}
           <div class="tb-pl-cols" style="grid-template-columns:repeat(${n}, ${W}px)">${cols}</div>
@@ -1004,7 +1026,7 @@ const TaskBoard = {
 
   /**
    * Radar stations over the shown projects: ToDo, Ready, stage positions 1…N (N: the most stages any
-   * project has), Finalize, Done. A position takes its stage's title when every project having it
+   * project has), Finalize, Post-Finalize positions 1…M (the same way), Done. A position takes its stage's title when every project having it
    * agrees, else "Stage k". has(card): the ticket is at that station.
    */
   radarStations(board, keys) {
@@ -1018,7 +1040,17 @@ const TaskBoard = {
         has: c => stagesOf(c.project).findIndex(s => s.id === c.column) === i
       };
     });
-    return [fixed('todo'), fixed('ready')].concat(positions, [fixed('finalize'), fixed('done')]);
+    const postOf = k => ((board.projects || {})[k] || {}).remoteStages || [];
+    const m = Math.max(0, ...keys.map(k => postOf(k).length));
+    const post = Array.from({ length: m }, (_, i) => {
+      const titles = new Set(keys.filter(k => postOf(k)[i]).map(k => postOf(k)[i].title || postOf(k)[i].id));
+      return {
+        id: '', title: titles.size === 1 ? Array.from(titles)[0] : `Post-Finalize ${i + 1}`, stage: true, post: true,
+        has: c => TaskBoard.inPost(c) && c.remoteStage === i
+      };
+    });
+    const finalize = Object.assign(fixed('finalize'), { has: c => c.column === 'finalize' && !TaskBoard.inPost(c) });
+    return [fixed('todo'), fixed('ready')].concat(positions, [finalize], post, [fixed('done')]);
   },
 
   /**
@@ -1058,7 +1090,8 @@ const TaskBoard = {
         ${dots}
       </svg>`;
     const stageName = c => {
-      const st = (((board.projects || {})[c.project] || {}).stages || []).find(x => x.id === c.column);
+      const lane = (board.projects || {})[c.project] || {};
+      const st = TaskBoard.inPost(c) ? (lane.remoteStages || [])[c.remoteStage] : (lane.stages || []).find(x => x.id === c.column);
       return st ? st.title || st.id : '';
     };
     const legend = stations.map(s => {
@@ -1122,7 +1155,7 @@ const TaskBoard = {
       buttons.push({ label: 'Delete', danger: true, onClick: () => TaskBoard.confirmDelete(card.id) });
     }
     if (card && card.finalized && TaskBoard.remoteStagesOf(card).length) {
-      buttons.push({ label: 'Run remote workflow', primary: !card.worktree, onClick: () => TaskBoard.land(card.id, 'remote') });
+      buttons.push({ label: 'Run Post-Finalize workflow', primary: !card.worktree, onClick: () => TaskBoard.land(card.id, 'remote') });
     }
     if (card && card.finalized && card.worktree) {
       buttons.push({ label: 'Merge into ' + card.baseBranch, primary: true, onClick: () => TaskBoard.land(card.id, 'merge') });
@@ -1156,7 +1189,7 @@ const TaskBoard = {
     await TaskBoard.load();
   },
 
-  /** A Finalize ticket waiting there: merge its branch into its base (action 'merge') or run the remote workflow ('remote'). */
+  /** A Finalize ticket waiting there: merge its branch into its base (action 'merge') or run the Post-Finalize workflow ('remote'). */
   async land(id, action) {
     try {
       await api('/api/task-board/cards/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
@@ -1290,8 +1323,7 @@ const TaskBoard = {
       return;
     }
     TaskBoard._wf = Object.assign({ slug, diff: false }, data, {
-      stages: JSON.parse(JSON.stringify(data.stages)),
-      remoteStages: JSON.parse(JSON.stringify(data.remoteStages || []))
+      stages: JSON.parse(JSON.stringify(data.stages))
     });
     TaskBoardFlow.prepare(TaskBoard._wf);
     TaskBoardFlow._zoom = 1;
@@ -1356,6 +1388,7 @@ const TaskBoard = {
     }
     const empty = wf.stages.length ? '' : '<div class="tb-col-empty">No stages yet — use Recommend, or add a stage.</div>';
     return `${top}
+      <p class="tb-wf-dim tb-wf-note">Keep every stage up to Finalize local: no push, pull request or calls to other systems. Put those in the Post-Finalize workflow.</p>
       <div class="tb-wf-footer">
         <button class="btn btn-sm" onclick="TaskBoard.wfAdd()"${wf.stages.length >= 10 ? ' disabled' : ''}>+ Add stage</button>
         <button class="btn btn-sm" onclick="TaskBoard.wfRecommend()" title="Pick stages from this project's skills by name and description — no AI">Recommend</button>
@@ -1370,12 +1403,49 @@ const TaskBoard = {
       <div class="tbf">
         <div class="tbf-canvas" id="tbf-canvas">${TaskBoardFlow.svgHtml(wf, null)}</div>
         <div class="tbf-panel" id="tbf-panel">${TaskBoardFlow.panelHtml(wf)}</div>
-      </div>
-      <div id="tb-wf-remote">${TaskBoard.remoteHtml(wf)}</div>`;
+      </div>`;
+  },
+
+  /** The lane head's Post-Finalize button, with the number of its stages. */
+  postButtonHtml(lane, k) {
+    const n = ((lane || {}).remoteStages || []).length;
+    return `<button class="btn btn-sm tb-post-btn" onclick="TaskBoard.openPostFinalize('${k}')" title="Stages run by hand on a ticket waiting in Finalize: push, pull request, other systems">Post-Finalize${n ? ' · ' + n : ''}</button>`;
+  },
+
+  /** The Post-Finalize workflow editor: its own window, a plain list of stages run one after another. */
+  async openPostFinalize(slug) {
+    let data;
+    try {
+      data = await api('/api/task-board/lanes/' + encodeURIComponent(slug) + '/workflow');
+    } catch (e) {
+      toast(e.message, 'error');
+      return;
+    }
+    TaskBoard._pf = { slug, available: data.available || [], remoteStages: JSON.parse(JSON.stringify(data.remoteStages || [])) };
+    openModal({
+      title: 'Post-Finalize workflow — ' + decodeName(slug),
+      width: 760,
+      body: '<div id="tb-pf"></div>',
+      buttons: [{ label: 'Save', primary: true, onClick: () => TaskBoard.savePostFinalize() }],
+      onClose: () => { TaskBoard._pf = null; }
+    });
+    TaskBoard.renderRemote();
+  },
+
+  async savePostFinalize() {
+    const pf = TaskBoard._pf;
+    try {
+      await api('/api/task-board/lanes/' + encodeURIComponent(pf.slug) + '/workflow', { method: 'PUT', body: { remoteStages: pf.remoteStages } });
+    } catch (e) {
+      toast(e.message, 'error');
+      return false;
+    }
+    toast('Post-Finalize workflow saved');
+    TaskBoard.load();
   },
 
   /**
-   * The optional remote stages: run one after another by hand on a ticket waiting in Finalize.
+   * The Post-Finalize stages: run one after another by hand on a ticket waiting in Finalize.
    * Pure, for tests.
    */
   remoteHtml(wf) {
@@ -1393,26 +1463,25 @@ const TaskBoard = {
           <select aria-label="Type" onchange="TaskBoard.wfRemoteSet(${i}, 'type', this.value)">${types(s)}</select>
           ${ref}
           ${TaskBoard.userOnlySkill(wf.available, s) ? `<span class="tbf-warn">${escapeHtml(TaskBoard.USER_ONLY_WARNING)}</span>` : ''}
-          <textarea rows="2" placeholder="${placeholder}" aria-label="Prompt" oninput="TaskBoard.wfRemoteSet(${i}, 'prompt', this.value, true)">${escapeHtml(s.prompt)}</textarea>
-          <button class="btn btn-sm btn-danger" onclick="TaskBoard.wfRemoteRemove(${i})" title="Delete" aria-label="Delete remote stage ${i + 1}">&times;</button>
+          <textarea rows="3" placeholder="${placeholder}" aria-label="Prompt" oninput="TaskBoard.wfRemoteSet(${i}, 'prompt', this.value, true)">${escapeHtml(s.prompt)}</textarea>
+          <button class="btn btn-sm btn-danger" onclick="TaskBoard.wfRemoteRemove(${i})" title="Delete" aria-label="Delete Post-Finalize stage ${i + 1}">&times;</button>
         </li>`;
     }).join('');
     return `<div class="tb-wf-remote">
-        <h4>Remote stages (after Finalize)</h4>
-        <p class="tb-wf-dim">Optional. Run by hand on a ticket waiting in Finalize, one after another, then the ticket goes to Done.</p>
+        <p class="tb-wf-dim">Optional. Run by hand on a ticket waiting in Finalize, one after another, then the ticket goes to Done. Here a stage may push, open a pull request or call other systems.</p>
         ${rows ? `<ol class="tb-wf-remote-list">${rows}</ol>` : ''}
-        <button class="btn btn-sm" onclick="TaskBoard.wfRemoteAdd()"${list.length >= 10 ? ' disabled' : ''}>+ Add remote stage</button>
+        <button class="btn btn-sm" onclick="TaskBoard.wfRemoteAdd()"${list.length >= 10 ? ' disabled' : ''}>+ Add stage</button>
       </div>`;
   },
 
   renderRemote() {
-    const el = document.getElementById('tb-wf-remote');
-    if (el && TaskBoard._wf) el.innerHTML = TaskBoard.remoteHtml(TaskBoard._wf);
+    const el = document.getElementById('tb-pf');
+    if (el && TaskBoard._pf) el.innerHTML = TaskBoard.remoteHtml(TaskBoard._pf);
   },
 
   /** Typing (quiet) changes the model only, so the field keeps focus. */
   wfRemoteSet(i, field, value, quiet) {
-    const wf = TaskBoard._wf;
+    const wf = TaskBoard._pf;
     const s = wf.remoteStages[i];
     s[field] = value;
     if (field === 'type') {
@@ -1423,12 +1492,12 @@ const TaskBoard = {
   },
 
   wfRemoteAdd() {
-    TaskBoard._wf.remoteStages.push({ id: TaskBoard.newStageId(), title: '', type: 'prompt', ref: '', prompt: '' });
+    TaskBoard._pf.remoteStages.push({ id: TaskBoard.newStageId(), title: '', type: 'prompt', ref: '', prompt: '' });
     TaskBoard.renderRemote();
   },
 
   wfRemoteRemove(i) {
-    TaskBoard._wf.remoteStages.splice(i, 1);
+    TaskBoard._pf.remoteStages.splice(i, 1);
     TaskBoard.renderRemote();
   },
 
@@ -1606,7 +1675,7 @@ const TaskBoard = {
   async saveWorkflow() {
     const wf = TaskBoard._wf;
     try {
-      await api('/api/task-board/lanes/' + encodeURIComponent(wf.slug) + '/workflow', { method: 'PUT', body: { stages: wf.stages, remoteStages: wf.remoteStages } });
+      await api('/api/task-board/lanes/' + encodeURIComponent(wf.slug) + '/workflow', { method: 'PUT', body: { stages: wf.stages } });
     } catch (e) {
       toast(e.message, 'error');
       return false;

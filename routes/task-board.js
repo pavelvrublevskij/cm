@@ -120,7 +120,7 @@ router.post('/cards/:id/merge', wrapRoute(async (req, res) => {
   send(res, result);
 }));
 
-/** POST /api/task-board/cards/:id/remote — run the lane's remote stages on a ticket waiting in Finalize; then it goes to Done */
+/** POST /api/task-board/cards/:id/remote — run the lane's Post-Finalize stages on a ticket waiting in Finalize; then it goes to Done */
 router.post('/cards/:id/remote', wrapRoute((req, res) => {
   send(res, runner.runRemote(req.params.id));
 }));
@@ -172,7 +172,7 @@ router.get('/lanes/:slug/workflow', wrapRoute((req, res) => {
   send(res, board.getWorkflow(req.params.slug));
 }));
 
-/** PUT /api/task-board/lanes/:slug/workflow — { stages, remoteStages? } (remote stages kept when left out) */
+/** PUT /api/task-board/lanes/:slug/workflow — { stages?, remoteStages? } (each kept when left out) */
 router.put('/lanes/:slug/workflow', wrapRoute((req, res) => {
   const body = req.body || {};
   send(res, board.saveWorkflow(req.params.slug, body.stages, body.remoteStages));

@@ -1427,22 +1427,40 @@ test('remote stages are saved with the workflow, validated, and kept when a save
   assert.ok(saved.remoteStages.every(s => !('next' in s) && !('branches' in s)));
   let res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`)
     .send({ stages: saved.stages, remoteStages: [{ title: '', type: 'prompt', prompt: 'x' }] });
-  assert.deepStrictEqual([res.status, res.body.error], [400, 'remote stage 1: title is required']);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'Post-Finalize stage 1: title is required']);
   res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages });
   assert.strictEqual(res.body.remoteStages.length, 2);
   assert.strictEqual((await request(app).get(`/api/task-board/lanes/${SLUG}/workflow`)).body.remoteStages.length, 2);
 });
 
+test('the Post-Finalize editor saves its stages alone: the main stages are kept', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan', 'Build'], ['Push']);
+  const res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`)
+    .send({ remoteStages: [{ title: 'PR', type: 'prompt', prompt: 'Open a PR' }] });
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  assert.deepStrictEqual(res.body.stages.map(s => [s.id, s.title]), saved.stages.map(s => [s.id, s.title]));
+  assert.deepStrictEqual(res.body.remoteStages.map(s => s.title), ['PR']);
+});
+
+test('saving only the Post-Finalize stages leaves the main workflow\'s skills snapshot alone', async () => {
+  await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const b = JSON.parse(fs.readFileSync(paths.TASK_BOARD_FILE, 'utf8'));
+  b.projects[SLUG].skillsSnapshot = 'stale';
+  fs.writeFileSync(paths.TASK_BOARD_FILE, JSON.stringify(b));
+  await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ remoteStages: [{ title: 'PR', type: 'prompt', prompt: 'p' }] });
+  assert.strictEqual(JSON.parse(fs.readFileSync(paths.TASK_BOARD_FILE, 'utf8')).projects[SLUG].skillsSnapshot, 'stale');
+});
+
 test('with remote stages a ticket waits in Finalize; Run remote resumes its session, runs each stage, then Done', async () => {
   await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
   const card = await plainTicketToFinalize();
-  assert.deepStrictEqual([card.column, card.finalized, card.run.message], ['finalize', true, 'Ready: run the remote workflow']);
+  assert.deepStrictEqual([card.column, card.finalized, card.run.message], ['finalize', true, 'Ready: run the Post-Finalize workflow']);
   assert.ok(spawned[0].entry.terminated);
   assert.strictEqual((await request(app).get('/api/task-board/attention')).body.inProgress, 0);
 
   const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
   assert.strictEqual(res.status, 200, JSON.stringify(res.body));
-  assert.deepStrictEqual([res.body.card.finalized, res.body.card.remoteStage, res.body.card.run.message], [false, 0, 'Remote 1/2: Push']);
+  assert.deepStrictEqual([res.body.card.finalized, res.body.card.remoteStage, res.body.card.run.message], [false, 0, 'Post-Finalize 1/2: Push']);
   assert.strictEqual(spawned.length, 2);
   assert.deepStrictEqual(Object.keys(spawned[1].opts.env).sort(), ['CM_BOARD_CARD', 'CM_BOARD_TOKEN', 'CM_BOARD_URL'], 'no secrets in the env');
   assert.deepStrictEqual(spawned[1].opts.args.slice(-2), ['--resume', SID]);
@@ -1450,17 +1468,17 @@ test('with remote stages a ticket waits in Finalize; Run remote resumes its sess
 
   await hook(1, 'SessionStart', { sessionId: SID });
   const first = pasted(spawned[1].entry)[0];
-  assert.match(first, /^\[Task Board · remote stage 1\/2: Push\]\n\nRemote Push/);
+  assert.match(first, /^\[Task Board · Post-Finalize stage 1\/2: Push\]\n\nRemote Push/);
   assert.ok(!/secret|environment variable/i.test(first));
   assert.ok(!first.includes('never push'));
   assert.deepStrictEqual((await request(app).get('/api/task-board/session/' + SID)).body.stage, { remote: true, index: 0, total: 2, title: 'Push' });
 
   await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
-  assert.match(pasted(spawned[1].entry)[1], /^\[Task Board · remote stage 2\/2: Notify\]/);
-  assert.strictEqual((await cardOf(card.id)).run.message, 'Remote 2/2: Notify');
+  assert.match(pasted(spawned[1].entry)[1], /^\[Task Board · Post-Finalize stage 2\/2: Notify\]/);
+  assert.strictEqual((await cardOf(card.id)).run.message, 'Post-Finalize 2/2: Notify');
   await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
   const done = await cardOf(card.id);
-  assert.deepStrictEqual([done.column, done.finalized, done.remoteStage, done.run.message], ['done', false, undefined, 'Remote workflow finished']);
+  assert.deepStrictEqual([done.column, done.finalized, done.remoteStage, done.run.message], ['done', false, undefined, 'Post-Finalize workflow finished']);
   assert.ok(spawned[1].entry.terminated);
 });
 
@@ -1471,7 +1489,7 @@ test('stopping a remote run leaves the ticket waiting in Finalize, ready to run 
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
   const c = await cardOf(card.id);
   assert.deepStrictEqual([c.column, c.finalized, c.closed, c.remoteStage, c.run.message],
-    ['finalize', true, false, undefined, 'Remote workflow ended: Stopped from the Task Board.']);
+    ['finalize', true, false, undefined, 'Post-Finalize workflow ended: Stopped from the Task Board.']);
   assert.strictEqual((await request(app).post(`/api/task-board/cards/${card.id}/remote`)).status, 200);
   assert.strictEqual(spawned.length, 3);
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
@@ -1482,7 +1500,7 @@ test('without remote stages a plain ticket goes straight to Done; Run remote and
   const card = await plainTicketToFinalize();
   assert.strictEqual(card.column, 'done');
   const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
-  assert.deepStrictEqual([res.status, res.body.error], [400, 'this project has no remote workflow']);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'this project has no Post-Finalize workflow']);
   assert.notStrictEqual((await request(app).post(`/api/task-board/cards/${card.id}/pr`)).status, 200);
   assert.strictEqual(runner.createPr, undefined);
 });
@@ -1499,7 +1517,7 @@ test('on start-up, a ticket in a remote stage resumes it', async () => {
   await hook(0, 'SessionStart', { sessionId: SID });
   const text = pasted(spawned[0].entry)[0];
   assert.match(text, /CM was restarted/);
-  assert.match(text, /\[Task Board · remote stage 1\/1: Push\]/);
+  assert.match(text, /\[Task Board · Post-Finalize stage 1\/1: Push\]/);
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
 });
 
@@ -1509,7 +1527,7 @@ test('a worktree ticket of a lane with remote stages can be merged or run remote
   const [card] = await readyTickets(GIT_SLUG, 1);
   await until(() => spawned.length === 1);
   const waiting = await toWaitingInFinalize(card, 0, 'feature/remote-me');
-  assert.strictEqual(waiting.run.message, 'Ready: merge feature/remote-me into feature-x or run the remote workflow');
+  assert.strictEqual(waiting.run.message, 'Ready: merge feature/remote-me into feature-x or run the Post-Finalize workflow');
   const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
   assert.strictEqual(res.status, 200, JSON.stringify(res.body));
   assert.strictEqual(spawned[1].projectPath, wtDir(card));
@@ -1523,7 +1541,7 @@ test('remote stages cannot change while a ticket runs them', async () => {
   const card = await plainTicketToFinalize();
   await request(app).post(`/api/task-board/cards/${card.id}/remote`);
   let res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: saved.remoteStages.slice(1) });
-  assert.deepStrictEqual([res.status, res.body.error], [400, 'remote stages are running on a ticket: change them once it is done']);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'Post-Finalize stages are running on a ticket: change them once it is done']);
   res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: saved.remoteStages });
   assert.strictEqual(res.status, 200, 'unchanged remote stages still save');
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
@@ -1536,7 +1554,7 @@ test('claude exiting during a remote run leaves the ticket waiting in Finalize',
   spawned[1].entry.terminate('exited (code 1)');
   const c = await cardOf(card.id);
   assert.deepStrictEqual([c.column, c.finalized, c.closed, c.remoteStage, c.run.message],
-    ['finalize', true, false, undefined, 'Remote workflow ended: exited (code 1)']);
+    ['finalize', true, false, undefined, 'Post-Finalize workflow ended: exited (code 1)']);
 });
 
 test('Run remote is refused for a ticket not waiting in Finalize and while the lane is busy', async () => {
@@ -1563,7 +1581,7 @@ test('on start-up, a remote run whose stage is gone goes back to waiting in Fina
   startDriver();
   assert.strictEqual(spawned.length, 0);
   const c = await cardOf(card.id);
-  assert.deepStrictEqual([c.column, c.finalized, c.remoteStage, c.run.message], ['finalize', true, undefined, 'Remote workflow stopped: CM was restarted']);
+  assert.deepStrictEqual([c.column, c.finalized, c.remoteStage, c.run.message], ['finalize', true, undefined, 'Post-Finalize workflow stopped: CM was restarted']);
 });
 
 test('removing the remote stages sends tickets without a worktree waiting for them to Done', async () => {
@@ -1571,7 +1589,7 @@ test('removing the remote stages sends tickets without a worktree waiting for th
   const card = await plainTicketToFinalize();
   await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: [] });
   const c = await cardOf(card.id);
-  assert.deepStrictEqual([c.column, c.finalized, c.run.message], ['done', false, 'Remote stages removed']);
+  assert.deepStrictEqual([c.column, c.finalized, c.run.message], ['done', false, 'Post-Finalize stages removed']);
 });
 
 /** Without auto-submit: claude sends only what the test submits. */
@@ -1599,6 +1617,39 @@ test('Finalize is not skipped: done counts only after its message was submitted'
   await finalizeDone(0);
   c = await cardOf(card.id);
   assert.strictEqual(c.column, 'done');
+});
+
+test('reordering Finalize ignores a ticket running a Post-Finalize stage, as the column does not show it', async () => {
+  await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const [a, b, c] = [await addTicket({ notes: 'A' }), await addTicket({ notes: 'B' }), await addTicket({ notes: 'C' })];
+  const data = JSON.parse(fs.readFileSync(paths.TASK_BOARD_FILE, 'utf-8'));
+  for (const card of data.cards) {
+    card.column = 'finalize';
+    card.finalized = card.id !== a.id;
+    if (card.id === a.id) card.remoteStage = 0;
+  }
+  fs.writeFileSync(paths.TASK_BOARD_FILE, JSON.stringify(data));
+  const res = await request(app).post(`/api/task-board/cards/${c.id}/move`).send({ column: 'finalize', index: 1 });
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  const order = (await board()).cards.filter(x => x.id !== a.id).map(x => x.id);
+  assert.deepStrictEqual(order, [b.id, c.id]);
+});
+
+test('a stage message Claude Code wraps in <pasted_content> counts as submitted: done goes on by itself', async () => {
+  manualDriver();
+  const stages = await setStages(['Plan', 'Build']);
+  const card = await startTicket();
+  await until(() => lastPaste(0));
+  const wrapped = text => `\n\n<pasted_content id="4b9e">\n${text}`.slice(0, 300);
+  await hook(0, 'UserPromptSubmit', { prompt: wrapped(lastPaste(0)) });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  let c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.run.status, c.run.unsent], [stages[1].id, 'running', undefined]);
+  await until(() => /stage 2\/2: Build/.test(lastPaste(0)));
+  await hook(0, 'UserPromptSubmit', { prompt: wrapped(lastPaste(0)) });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.run.unsent], ['finalize', undefined]);
 });
 
 test('a stage whose message was not sent is not skipped by a done from the stage before', async () => {
