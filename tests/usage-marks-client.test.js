@@ -75,7 +75,7 @@ test('fmtPct colors a drop as good and a rise as bad', () => {
 test('scopeName is Global for global marks and the project folder name otherwise', () => {
   assert.strictEqual(UsageMarks.scopeName({ project: null }), 'Global');
   assert.strictEqual(UsageMarks.scopeName({ project: 'C--x-cm', projectName: 'C:\\Users\\me\\code\\cm' }), 'cm');
-  assert.strictEqual(UsageMarks.scopeName({ project: 'x', projectName: '/home/me/bosh' }), 'bosh');
+  assert.strictEqual(UsageMarks.scopeName({ project: 'x', projectName: '/home/me/demo-app' }), 'demo-app');
 });
 
 test('flagText shows scope and title, cut to 40 characters', () => {
@@ -88,11 +88,11 @@ test('flagText shows scope and title, cut to 40 characters', () => {
 test('tooltipHtml shows date, scope badge, title and description, escaped', () => {
   const html = UsageMarks.tooltipHtml([
     { date: '2026-03-02', title: 'New <skill>', description: 'Code optimization', project: null },
-    { date: '2026-03-02', title: 'Proj mark', description: '', project: 'x', projectName: '/home/me/bosh' }
+    { date: '2026-03-02', title: 'Proj mark', description: '', project: 'x', projectName: '/home/me/demo-app' }
   ]);
   assert.match(html, /2026-03-02 <span class="mark-tip-scope mark-tip-global">Global<\/span> New &lt;skill&gt;/);
   assert.match(html, /<div class="mark-tip-desc">Code optimization<\/div>/);
-  assert.match(html, /<span class="mark-tip-scope">bosh<\/span> Proj mark/);
+  assert.match(html, /<span class="mark-tip-scope">demo-app<\/span> Proj mark/);
   assert.strictEqual((html.match(/mark-tip-desc/g) || []).length, 1);
 });
 

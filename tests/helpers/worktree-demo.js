@@ -10,7 +10,7 @@ const { execFileSync } = require('child_process');
 //     no-git-subproject-symlink -> no-git-subproject         (same dir, two paths)
 //     linked-repos/
 //       independent-service -> ../../standalone-service      (symlink to a SEPARATE repo, like the
-//                                                              real OmanTAX -> tms-backend case —
+//                                                              case of a workspace linking a separate backend repo —
 //                                                              related but NOT the same project)
 //   workspace-demo-hotfix/              <- sibling: a git worktree of workspace-demo itself
 //                                           (git worktrees can't nest inside their own repo's tree,
@@ -57,7 +57,7 @@ function buildWorktreeDemo(parent) {
   // Independent repo, referenced from inside the workspace via a symlink — organizationally
   // related, and auto-grouped because workspace-demo links to it — but a different repo with its
   // own history, so it nests under the link rather than merging identities. Lives as a sibling of
-  // workspace-demo, same as tms-backend sits outside n-ai1st-mo-workspace in the real example.
+  // workspace-demo, as a separate backend repo usually sits outside its workspace.
   const standaloneService = initRepo(path.join(parent, 'standalone-service'));
   const linkedRepos = path.join(workspaceDemo, 'linked-repos');
   fs.mkdirSync(linkedRepos, { recursive: true });
