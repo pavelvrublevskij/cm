@@ -849,9 +849,9 @@ test('the lane branch opens the branch picker only while no ticket is between To
   }
 });
 
-test('a lane has a New Session menu right after Workflow that starts a session in the lane project', () => {
+test('a lane has a New Session menu right after Workflow and Post-Finalize that starts a session in the lane project', () => {
   const html = TaskBoard.laneHtml(BOARD, 'C--work-zeta');
-  assert.match(html, /tb-workflow-btn[^>]*>Workflow[^<]*<\/button>\s*<div class="action-menu tb-new-session">/);
+  assert.match(html, /tb-workflow-btn[^>]*>Workflow[^<]*<\/button>\s*<button class="btn btn-sm tb-post-btn"[^>]*>Post-Finalize[^<]*<\/button>\s*<div class="action-menu tb-new-session">/);
   assert.match(html, /Sessions\.newSessionOS\('C--work-zeta'\)">In OS terminal</);
   assert.match(html, /Sessions\.newSessionBrowser\('C--work-zeta'\)">In browser terminal</);
 });
@@ -1773,38 +1773,97 @@ test('drops: a Radar row (no lane) takes any project, a lane column only its own
   TaskBoard.board = board;
 });
 
-test('a ticket waiting in Finalize says what it waits for: merge, the remote workflow or both', () => {
+test('a ticket waiting in Finalize says what it waits for: merge, the Post-Finalize workflow or both', () => {
   const saved = TaskBoard.board;
   try {
     TaskBoard.board = { projects: { r: { remoteStages: [{ id: 's-r1', title: 'Push', type: 'prompt', ref: '', prompt: 'p' }] }, p: {} }, cards: [] };
-    assert.strictEqual(TaskBoard.finalizedLabel({ project: 'r', worktree: 'cm-1' }), 'merge or remote');
-    assert.strictEqual(TaskBoard.finalizedLabel({ project: 'r' }), 'remote');
+    assert.strictEqual(TaskBoard.finalizedLabel({ project: 'r', worktree: 'cm-1' }), 'merge or Post-Finalize');
+    assert.strictEqual(TaskBoard.finalizedLabel({ project: 'r' }), 'Post-Finalize');
     assert.strictEqual(TaskBoard.finalizedLabel({ project: 'p', worktree: 'cm-1' }), 'merge');
-    assert.match(TaskBoard.badgeHtml({ project: 'r', column: 'finalize', finalized: true, run: {} }), /tb-badge--ready[^>]*>remote</);
+    assert.match(TaskBoard.badgeHtml({ project: 'r', column: 'finalize', finalized: true, run: {} }), /tb-badge--ready[^>]*>Post-Finalize</);
   } finally {
     TaskBoard.board = saved;
   }
 });
 
-test('the session banner names a remote stage', () => {
+test('the session banner names a Post-Finalize stage', () => {
   assert.match(TaskBoard.sessionInfoHtml({ title: 'T', notes: '', column: 'finalize' }, { remote: true, index: 0, total: 2, title: 'Push <x>' }),
-    /<strong>T<\/strong> · remote stage 1\/2: Push &lt;x&gt;\./);
+    /<strong>T<\/strong> · Post-Finalize stage 1\/2: Push &lt;x&gt;\./);
 });
 
-test('the workflow editor lists the remote stages, each with name, type, skill and prompt, and can add more', () => {
+test('the Post-Finalize editor lists its stages, each with name, type, skill and prompt, and can add more', () => {
   const html = TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [
     { id: 's-r1', title: 'Push <it>', type: 'prompt', ref: '', prompt: 'git push' },
     { id: 's-r2', title: 'Docs', type: 'skill', ref: 'writing-plans', prompt: '' }
   ] }));
-  assert.match(html, /Remote stages \(after Finalize\)/);
+  assert.match(html, /may push, open a pull request or call other systems/);
   assert.strictEqual((html.match(/tb-wf-remote-row/g) || []).length, 2);
   assert.match(html, /value="Push &lt;it&gt;"/);
   assert.match(html, />git push<\/textarea>/);
   assert.match(html, /<option value="writing-plans" selected>/);
   assert.match(html, /TaskBoard\.wfRemoteRemove\(1\)/);
-  assert.match(html, /\+ Add remote stage<\/button>/);
-  assert.match(TaskBoard.workflowHtml(Object.assign({}, WF, { remoteStages: [] })), /id="tb-wf-remote"/);
+  assert.match(html, /\+ Add stage<\/button>/);
+  assert.match(html, /<textarea rows="3"/);
   assert.doesNotMatch(TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [] })), /tb-wf-remote-list/);
+});
+
+test('the main workflow editor has no Post-Finalize list, and says to keep stages up to Finalize local', () => {
+  const html = TaskBoard.workflowHtml(Object.assign({}, WF, { remoteStages: [{ id: 's-r1', title: 'Push', type: 'prompt', ref: '', prompt: 'git push' }] }));
+  assert.doesNotMatch(html, /tb-wf-remote/);
+  assert.match(html, /Keep every stage up to Finalize local: no push, pull request or calls to other systems\. Put those in the Post-Finalize workflow\./);
+});
+
+test('each lane head has a Post-Finalize button with its stage count', () => {
+  const board = { projects: { p: { stages: [{ id: 'plan', title: 'Plan' }], remoteStages: [{ id: 's-r1', title: 'Push' }, { id: 's-r2', title: 'PR' }] }, q: { stages: [] } }, cards: [] };
+  assert.match(TaskBoard.laneHtml(board, 'p'), /TaskBoard\.openPostFinalize\('p'\)"[^>]*>Post-Finalize · 2<\/button>/);
+  assert.match(TaskBoard.laneHtml(board, 'q'), /TaskBoard\.openPostFinalize\('q'\)"[^>]*>Post-Finalize<\/button>/);
+  assert.match(TaskBoard.pipelineLaneHtml(board, 'p'), /Post-Finalize · 2<\/button>/);
+});
+
+const POST_BOARD = {
+  projects: { p: { stages: [{ id: 'plan', title: 'Plan' }], remoteStages: [{ id: 's-r1', title: 'Push' }, { id: 's-r2', title: 'PR' }] } },
+  cards: [
+    { id: 'w', project: 'p', column: 'finalize', finalized: true, title: 'Waiting', run: { status: 'done' } },
+    { id: 'r', project: 'p', column: 'finalize', remoteStage: 1, title: 'Running', run: { status: 'running' } }
+  ]
+};
+const colCards = (html, title) => {
+  const at = html.indexOf(`<div class="tb-col-head">${title} `);
+  const next = html.indexOf('<div class="tb-col-head">', at + 1);
+  return html.slice(at, next === -1 ? undefined : next);
+};
+
+test('the Post-Finalize stages are columns between Finalize and Done, showing who runs which; nothing drops there', () => {
+  const columns = TaskBoard.laneColumns(POST_BOARD, 'p');
+  assert.deepStrictEqual(Array.from(columns, c => c.title), ['ToDo', 'Ready', 'Plan', 'Finalize', 'Push', 'PR', 'Done']);
+  assert.deepStrictEqual(Array.from(TaskBoard.laneColumns(POST_BOARD, 'p', true), c => c.title), ['ToDo', 'Ready', 'In progress', 'Finalize', 'Post-Finalize', 'Done']);
+  const html = TaskBoard.laneHtml(POST_BOARD, 'p');
+  assert.match(colCards(html, 'Finalize'), /data-id="w"/);
+  assert.doesNotMatch(colCards(html, 'Finalize'), /data-id="r"/);
+  assert.doesNotMatch(colCards(html, 'Push'), /data-id="/);
+  assert.match(colCards(html, 'PR'), /data-id="r"/);
+  assert.strictEqual((html.match(/tb-col--post/g) || []).length, 2);
+  assert.doesNotMatch(html, /data-column="post/);
+  assert.match(colCards(TaskBoard.laneHtml(POST_BOARD, 'p', true), 'Post-Finalize'), /data-id="r"/);
+});
+
+test('a Pipeline lane without main stages offers Set up, even when it has Post-Finalize stages', () => {
+  const board = { projects: { p: { stages: [], remoteStages: [{ id: 's-r1', title: 'Push' }] } }, cards: [] };
+  assert.match(TaskBoard.pipelineLaneHtml(board, 'p'), /No workflow yet/);
+  assert.doesNotMatch(TaskBoard.pipelineLaneHtml(POST_BOARD, 'p'), /No workflow yet/);
+});
+
+test('Pipeline and Radar show the Post-Finalize stages as stations after Finalize', () => {
+  assert.deepStrictEqual(Array.from(TaskBoard.stations(POST_BOARD, 'p'), s => s.title), ['ToDo', 'Ready', 'Plan', 'Finalize', 'Push', 'PR', 'Done']);
+  const pl = TaskBoard.pipelineLaneHtml(POST_BOARD, 'p');
+  const col = name => pl.slice(pl.indexOf(`title="${name}">${name}</div>`), pl.indexOf('</div></div>', pl.indexOf(`title="${name}">${name}</div>`)) + 12);
+  assert.match(col('PR'), /data-id="r"/);
+  assert.doesNotMatch(col('Finalize'), /data-id="r"/);
+  assert.match(col('Finalize'), /data-id="w"/);
+  const radar = TaskBoard.radarStations(POST_BOARD, ['p']);
+  assert.deepStrictEqual(Array.from(radar, s => s.title), ['ToDo', 'Ready', 'Plan', 'Finalize', 'Push', 'PR', 'Done']);
+  const has = title => POST_BOARD.cards.filter(radar.find(s => s.title === title).has).map(c => c.id);
+  assert.deepStrictEqual([has('Finalize'), has('Push'), has('PR')], [['w'], [], ['r']]);
 });
 
 test('a skill stage whose skill only the user can run warns in the stage panel and the remote list', () => {
