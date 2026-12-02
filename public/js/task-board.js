@@ -1358,8 +1358,8 @@ const TaskBoard = {
   },
 
   /**
-   * The optional remote stages: run one after another by hand on a ticket waiting in Finalize, with
-   * the project's secrets in claude's environment. Pure, for tests.
+   * The optional remote stages: run one after another by hand on a ticket waiting in Finalize.
+   * Pure, for tests.
    */
   remoteHtml(wf) {
     const list = wf.remoteStages || [];
@@ -1381,7 +1381,7 @@ const TaskBoard = {
     }).join('');
     return `<div class="tb-wf-remote">
         <h4>Remote stages (after Finalize)</h4>
-        <p class="tb-wf-dim">Optional. Run by hand on a ticket waiting in Finalize, one after another, then the ticket goes to Done. Only these stages get the project's secrets (Project → Settings).</p>
+        <p class="tb-wf-dim">Optional. Run by hand on a ticket waiting in Finalize, one after another, then the ticket goes to Done.</p>
         ${rows ? `<ol class="tb-wf-remote-list">${rows}</ol>` : ''}
         <button class="btn btn-sm" onclick="TaskBoard.wfRemoteAdd()"${list.length >= 10 ? ' disabled' : ''}>+ Add remote stage</button>
       </div>`;
