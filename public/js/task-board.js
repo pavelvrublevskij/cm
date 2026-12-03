@@ -12,7 +12,7 @@ const TaskBoard = {
   COLUMN_TITLES: { todo: 'ToDo', ready: 'Ready', finalize: 'Finalize', done: 'Done' },
   DELETABLE: ['todo', 'done'],
   MEMO_COLUMNS: ['finalize', 'done'],
-  USER_MOVES: { todo: ['ready'], ready: ['todo'], done: ['todo'] },
+  USER_MOVES: { todo: ['ready'], ready: ['todo'], done: ['todo'], finalize: ['todo', 'ready'] },
   RUN_LABELS: { starting: 'starting', running: 'running', needs_input: 'needs input', conflict: 'conflict' },
   ATTENTION_TOAST_MS: 15000,
   board: { cards: [], projects: {}, status: {} },
@@ -623,7 +623,9 @@ const TaskBoard = {
   },
 
   canMove(card, column) {
-    return card.column === column || (TaskBoard.USER_MOVES[card.column] || []).includes(column);
+    if (card.column === column) return true;
+    if (card.column === 'finalize' && !card.finalized) return false;
+    return (TaskBoard.USER_MOVES[card.column] || []).includes(column);
   },
 
   /** Ticket types the workflow's first stage recognises: tooltip and icon. */
@@ -1121,7 +1123,7 @@ const TaskBoard = {
 
   /**
    * New card (id null, optionally preset to a lane) or edit an existing one. followUp: the card was
-   * just moved back from Done to ToDo, so ask what to change or follow up on, with its notes ready to edit.
+   * just moved back from Done or Finalize to ToDo, so ask what to change or follow up on, with its notes ready to edit.
    */
   openEditor(id, lane, followUp) {
     const card = id ? TaskBoard.findCard(id) : null;
@@ -1777,6 +1779,6 @@ const TaskBoard = {
       toast(err.message, 'error');
     }
     await TaskBoard.load();
-    if (moved && from === 'done' && col.dataset.column === 'todo') TaskBoard.openEditor(card.id, null, true);
+    if (moved && (from === 'done' || from === 'finalize') && col.dataset.column === 'todo') TaskBoard.openEditor(card.id, null, true);
   }
 };
