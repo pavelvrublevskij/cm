@@ -941,6 +941,7 @@ test('a kept worktree on delete opens the Force remove dialog, which posts proje
     assert.strictEqual(modals[1].title, 'Worktree kept');
     assert.match(modals[1].body, /was kept: dirty/);
     assert.strictEqual(modals[1].buttons[0].label, 'Force remove');
+    assert.strictEqual(modals[1].buttons[0].busyLabel, 'Removing…');
     assert.strictEqual(toasts.length, 0, 'a dialog, not a toast');
 
     await modals[1].buttons[0].onClick();
@@ -975,6 +976,66 @@ test('a ticket moved back to ToDo opens with a follow-up question and its notes 
   TaskBoard.openEditor('1');
   assert.strictEqual(modal.title, 'Edit ticket');
   assert.doesNotMatch(modal.body, /tb-editor-question/);
+});
+
+test('every ticket dialog button locks the dialog with a spinner while it runs, so it is clicked once', () => {
+  let modal = null;
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    setTimeout: () => {},
+    Projects: { data: [{ slug: 'p' }], selectHtml: () => '' }
+  });
+  const busy = () => Object.fromEntries(modal.buttons.map(b => [b.label, b.busyLabel]));
+  TaskBoard.board = {
+    projects: { p: { remoteStages: [{ id: 'r1' }] } },
+    cards: [
+      { id: 'f', project: 'p', column: 'finalize', finalized: true, worktree: 'cm-1', baseBranch: 'main', sessionId: 's1' },
+      { id: 'w', project: 'p', column: 'stage1', sessionId: 's2' },
+      { id: 't', project: 'p', column: 'todo' }
+    ]
+  };
+  TaskBoard.openEditor('f');
+  assert.deepStrictEqual(busy(), {
+    'Open session': 'Opening…', 'Delete': undefined, 'Run Post-Finalize workflow': 'Starting…', 'Merge into main': 'Merging…'
+  });
+  TaskBoard.openEditor('w');
+  assert.deepStrictEqual(busy(), { 'Open session': 'Opening…', 'Stop': 'Stopping…' });
+  TaskBoard.openEditor('t');
+  assert.deepStrictEqual(busy(), { 'Delete': undefined, 'Save': 'Saving…' });
+  TaskBoard.openEditor(null, 'p');
+  assert.deepStrictEqual(busy(), { 'Add': 'Adding…' });
+});
+
+test('To-dos, Workflow, Post-Finalize and Close session dialog buttons show a spinner while they run', async () => {
+  const modals = [];
+  const { renderWorkflow, renderRemote } = TaskBoard;
+  TaskBoard.renderWorkflow = () => {};
+  TaskBoard.renderRemote = () => {};
+  Object.assign(context, {
+    openModal: m => { modals.push(m); },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    setTimeout: () => {},
+    TaskBoardFlow: { prepare: () => {} },
+    api: async url => url.includes('/session/') ? { card: { id: 'a', title: 'T' } } : { stages: [], remoteStages: [] }
+  });
+  TaskBoard.board = { projects: {}, cards: [{ id: 'a', project: 'p', column: 'done', todos: [{ text: 'x' }] }] };
+  try {
+    TaskBoard.openMemo('a');
+    await TaskBoard.openWorkflow('p');
+    await TaskBoard.openPostFinalize('p');
+    TaskBoard.confirmCloseSession('s1');
+    await new Promise(r => setImmediate(r));
+    assert.deepStrictEqual(plain(modals.map(m => m.buttons.map(b => [b.label, b.busyLabel]))), [
+      [['Save', 'Saving…']],
+      [['Save', 'Saving…']],
+      [['Save', 'Saving…']],
+      [['Close', 'Closing…'], ['Hide and keep running', 'Hiding…']]
+    ]);
+  } finally {
+    TaskBoard.renderWorkflow = renderWorkflow;
+    TaskBoard.renderRemote = renderRemote;
+  }
 });
 
 test('dropping a ticket from Done or a waiting Finalize into ToDo opens the follow-up dialog, other drops (Ready to ToDo too) do not', async () => {
@@ -1346,6 +1407,7 @@ test('new ticket and add lane use the shared project select', () => {
 
   TaskBoard.openAddLane();
   assert.match(modal.body, /<select id="tb-lane-project">/);
+  assert.strictEqual(modal.buttons[0].busyLabel, 'Adding…');
   const [id, , { filter }] = calls[1];
   assert.strictEqual(id, 'tb-lane-project');
   assert.ok(filter('C--work-new'));
