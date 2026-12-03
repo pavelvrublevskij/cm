@@ -826,6 +826,11 @@ test('a worktree ticket shows its uncommitted and unmerged changes on the card, 
 test('a ticket in Finalize is still in the workflow and says so in the session banner', () => {
   assert.ok(TaskBoard.inWorkflow({ column: 'finalize' }));
   assert.ok(!TaskBoard.canMove({ column: 'finalize' }, 'done'));
+  assert.ok(!TaskBoard.canMove({ column: 'finalize' }, 'todo'), 'running');
+  assert.ok(!TaskBoard.canMove({ column: 'finalize', remoteStage: 0 }, 'ready'), 'running a Post-Finalize stage');
+  assert.ok(TaskBoard.canMove({ column: 'finalize', finalized: true }, 'todo'), 'waiting');
+  assert.ok(TaskBoard.canMove({ column: 'finalize', finalized: true }, 'ready'), 'waiting');
+  assert.ok(!TaskBoard.canMove({ column: 'finalize', finalized: true }, 'done'));
   assert.match(TaskBoard.sessionInfoHtml({ title: 'T', notes: '', column: 'finalize' }, { finalize: true, title: 'Finalize' }), /<strong>T<\/strong> · Finalize\./);
 });
 
@@ -972,7 +977,7 @@ test('a ticket moved back to ToDo opens with a follow-up question and its notes 
   assert.doesNotMatch(modal.body, /tb-editor-question/);
 });
 
-test('dropping a ticket from Done into ToDo opens the follow-up dialog, other drops (Ready to ToDo too) do not', async () => {
+test('dropping a ticket from Done or a waiting Finalize into ToDo opens the follow-up dialog, other drops (Ready to ToDo too) do not', async () => {
   const load = TaskBoard.load;
   const openEditor = TaskBoard.openEditor;
   const opened = [];
@@ -993,13 +998,15 @@ test('dropping a ticket from Done into ToDo opens the follow-up dialog, other dr
     await drop({ id: 'r', project: 'p', column: 'ready' }, 'todo');
     await drop({ id: 't', project: 'p', column: 'todo' }, 'ready');
     await drop({ id: 'k', project: 'p', column: 'todo' }, 'todo');
+    await drop({ id: 'w', project: 'p', column: 'finalize', finalized: true }, 'todo');
+    await drop({ id: 'x', project: 'p', column: 'finalize', finalized: true }, 'ready');
     fail = true;
     await drop({ id: 'f', project: 'p', column: 'done' }, 'todo');
   } finally {
     TaskBoard.load = load;
     TaskBoard.openEditor = openEditor;
   }
-  assert.deepStrictEqual(plain(opened), [['d', null, true]]);
+  assert.deepStrictEqual(plain(opened), [['d', null, true], ['w', null, true]]);
 });
 
 /** The preview's message list: its innerHTML is the shown conversation. */
