@@ -1058,6 +1058,21 @@ test('a Merge whose base conflicts with the ticket branch resumes its session to
   assert.strictEqual(fs.readFileSync(path.join(GIT_ROOT, 'same.txt'), 'utf-8').trim(), 'both');
 });
 
+test('a ticket cannot be moved out of Finalize while its Merge runs', async () => {
+  makeRepo();
+  await parallelLane(GIT_SLUG, ['Plan']);
+  const [card] = await readyTickets(GIT_SLUG, 1);
+  await until(() => spawned.length === 1);
+  await toWaitingInFinalize(card, 0, 'fix/x');
+  const merging = request(app).post(`/api/task-board/cards/${card.id}/merge`).then(r => r);
+  await until(() => runner.landingBusy(card.id));
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'todo' });
+  assert.strictEqual(res.status, 400);
+  assert.match(res.body.error, /being merged/);
+  assert.strictEqual((await merging).status, 200);
+  assert.strictEqual((await cardOf(card.id)).column, 'done');
+});
+
 test('Merge pulls the base from its upstream first and merges it into the ticket branch', async () => {
   makeRepo();
   const origin = path.join(HOME, 'pullorigin.git');

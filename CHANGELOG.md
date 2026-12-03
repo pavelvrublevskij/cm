@@ -10,6 +10,7 @@
 - **Parallel lanes** — a project with Parallel checked runs up to 3 tickets at once (CM Settings); in a git project every ticket gets its own worktree and branch from your current branch. Move it back to ToDo to fix it on the same branch; deleting it removes the worktree; the branch is kept.
 - **Remote stages** — optional stages after Finalize (push, merge requests, docs, notifications) that you start on a waiting ticket; then it goes to Done. Replaces Create PR.
 - **Follow up a ticket** — dragging a ticket from Done back to ToDo opens it with its notes, asking what should change or be followed up.
+- **Restart from Finalize** — a ticket waiting in Finalize can be dragged back to ToDo (opens it to update) or Ready to run the workflow again.
 - **Worktree changes in view** — worktree tickets, sessions and their active-bar pills show uncommitted files and commits not yet merged into the base branch; click to open the worktree's git panel.
 - **New session from the board** — each lane has a New Session menu next to Workflow to start a plain chat session in that project.
 - **Project branch on the board** — each lane shows the project's current git branch, where worktree tickets merge at Finalize.
@@ -30,6 +31,7 @@
 
 ### Fixes
 
+- **Chat message box on top** — in Session Details the Chat box sits above the newest messages, as in the ticket preview; the scroll-up button shows a dot when new messages arrive while you're scrolled down.
 - **Security hardening** — API rate limiting, stricter name and path checks, and safer terminal launch; CodeQL now runs in CI and with `npm run codeql`.
 - **Projects sidebar refreshes itself** — new and changed projects show up within 15 seconds, no page reload needed.
 - **Sessions of removed worktrees stay with their project** — after a ticket's worktree is deleted, its sessions show in the project's Sessions list, and the worktree no longer shows as a project.

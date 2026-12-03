@@ -76,6 +76,7 @@ router.put('/cards/:id/memo', wrapRoute((req, res) => {
 /** POST /api/task-board/cards/:id/move — { column, index } */
 router.post('/cards/:id/move', wrapRoute((req, res) => {
   const { column, index } = req.body || {};
+  if (runner.landingBusy(req.params.id)) return send(res, { error: 'the ticket is being merged' });
   const result = board.moveCard(req.params.id, String(column || ''), index);
   send(res, result);
   if (!result.error && !result.notFound) runner.schedule();

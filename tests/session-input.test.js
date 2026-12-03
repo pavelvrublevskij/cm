@@ -222,22 +222,22 @@ test('client: the box is disabled with a note without a CM pty or while a questi
   assert.strictEqual(h.calls[0].url, '/api/projects/proj/sessions/sid/input-state');
 });
 
-test('client: dragging the top grip up grows the box and down shrinks it', () => {
+test('client: dragging the bottom grip down grows the box and up shrinks it', () => {
   const h = loadClient();
   const doc = h.context.document;
   const text = h.els['session-input-text'];
   let prevented = false;
   h.SessionInput.startResize({ clientY: 500, preventDefault: () => { prevented = true; } });
   assert.ok(prevented, 'no text selection while dragging');
-  doc.listeners.mousemove({ clientY: 450 });
+  doc.listeners.mousemove({ clientY: 550 });
   assert.strictEqual(text.style.height, '110px');
-  doc.listeners.mousemove({ clientY: 520 });
+  doc.listeners.mousemove({ clientY: 480 });
   assert.strictEqual(text.style.height, '40px');
-  doc.listeners.mousemove({ clientY: 100 });
-  assert.strictEqual(text.style.height, '200px', 'clamped to max-height');
   doc.listeners.mousemove({ clientY: 900 });
+  assert.strictEqual(text.style.height, '200px', 'clamped to max-height');
+  doc.listeners.mousemove({ clientY: 100 });
   assert.strictEqual(text.style.height, '40px', 'clamped to min-height');
-  doc.listeners.mousemove({ clientY: 490 });
+  doc.listeners.mousemove({ clientY: 510 });
   assert.strictEqual(text.style.height, '70px', 'no dead zone after overshooting');
   doc.listeners.mouseup();
   assert.deepStrictEqual(Object.keys(doc.listeners), [], 'listeners removed on mouseup');
