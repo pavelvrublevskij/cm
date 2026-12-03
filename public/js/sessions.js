@@ -1313,7 +1313,13 @@ const Sessions = {
 
       const container = document.getElementById('session-messages');
       if (!container) return;
+      const scroller = Sessions.scrollContainer();
+      const scrolledAway = !!scroller && scroller.scrollTop > 0;
       container.insertAdjacentHTML('afterbegin', html);
+      if (scrolledAway) {
+        const topBtn = document.getElementById('scroll-to-top-btn');
+        if (topBtn) { topBtn.classList.add('has-new'); topBtn.classList.add('visible'); }
+      }
       addCodeCopyButtons(container);
       Sessions.applyQuestions();
 
@@ -1336,10 +1342,13 @@ const Sessions = {
       Sessions._scrollTarget.removeEventListener('scroll', Sessions._scrollHandler);
     }
     const topBtn = document.getElementById('scroll-to-top-btn');
-    if (topBtn) topBtn.classList.remove('visible');
+    if (topBtn) { topBtn.classList.remove('visible'); topBtn.classList.remove('has-new'); }
     Sessions._scrollHandler = () => {
       const { scrollTop, scrollHeight, clientHeight } = scroller;
-      if (topBtn) topBtn.classList.toggle('visible', scrollTop > 400);
+      if (topBtn) {
+        if (scrollTop <= 0) topBtn.classList.remove('has-new');
+        topBtn.classList.toggle('visible', scrollTop > 400 || topBtn.classList.contains('has-new'));
+      }
       if (Sessions.detailState.loading || !Sessions.detailState.hasMore) return;
       if (scrollTop + clientHeight >= scrollHeight - 300) {
         Sessions.loadMore();

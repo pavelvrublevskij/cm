@@ -374,3 +374,63 @@ test('message polling keeps running while the left panel is collapsed', async ()
   await Sessions.pollNewMessages();
   assert.ok(harness.apiCalls.some(u => u.includes('/sessions/s1?offset=0')), 'poll should fetch new messages');
 });
+
+function classListEl() {
+  const el = makeEl();
+  const set = new Set();
+  el.classList = {
+    add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c),
+    toggle: (c, on) => { if (on === undefined ? !set.has(c) : on) set.add(c); else set.delete(c); },
+  };
+  return el;
+}
+
+test('new messages while scrolled down show the scroll-up button with a new-messages dot', async () => {
+  await Sessions.loadDetail('proj', 's1', {}, false);
+  const pane = harness.elementsById['session-messages-pane'] = makeEl();
+  const btn = harness.elementsById['scroll-to-top-btn'] = classListEl();
+  pane.scrollTop = 120;
+  Sessions.refreshActivity = () => {};
+
+  harness.totalMessages = 7;
+  await Sessions.pollNewMessages();
+
+  assert.ok(btn.classList.contains('has-new'));
+  assert.ok(btn.classList.contains('visible'), 'shown even under the 400px scroll threshold');
+});
+
+test('new messages while at the top do not show the scroll-up button', async () => {
+  await Sessions.loadDetail('proj', 's1', {}, false);
+  const pane = harness.elementsById['session-messages-pane'] = makeEl();
+  const btn = harness.elementsById['scroll-to-top-btn'] = classListEl();
+  pane.scrollTop = 0;
+  Sessions.refreshActivity = () => {};
+  const html = [];
+  harness.elementsById['session-messages'].insertAdjacentHTML = (_, h) => html.push(h);
+
+  harness.totalMessages = 7;
+  await Sessions.pollNewMessages();
+
+  assert.strictEqual(html.length, 1, 'the poll did add the new messages');
+  assert.ok(!btn.classList.contains('has-new'));
+  assert.ok(!btn.classList.contains('visible'));
+});
+
+test('scrolling back to the top clears the new-messages dot and hides the button', () => {
+  const pane = harness.elementsById['session-messages-pane'] = makeEl();
+  let onScroll = null;
+  pane.addEventListener = (ev, fn) => { if (ev === 'scroll') onScroll = fn; };
+  pane.scrollHeight = 5000; pane.clientHeight = 500;
+  const btn = harness.elementsById['scroll-to-top-btn'] = classListEl();
+  Sessions.setupScroll();
+
+  btn.classList.add('has-new');
+  pane.scrollTop = 100;
+  onScroll();
+  assert.ok(btn.classList.contains('visible'), 'stays up while new messages are unseen');
+
+  pane.scrollTop = 0;
+  onScroll();
+  assert.ok(!btn.classList.contains('has-new'));
+  assert.ok(!btn.classList.contains('visible'));
+});

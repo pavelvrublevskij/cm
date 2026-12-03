@@ -63,7 +63,7 @@ const SessionInput = {
     const css = getComputedStyle(text);
     const minH = parseFloat(css.minHeight), maxH = parseFloat(css.maxHeight);
     const onMove = e => {
-      text.style.height = Math.min(maxH, Math.max(minH, startH + startY - e.clientY)) + 'px';
+      text.style.height = Math.min(maxH, Math.max(minH, startH + e.clientY - startY)) + 'px';
     };
     const onUp = () => {
       document.removeEventListener('mousemove', onMove);
