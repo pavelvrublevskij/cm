@@ -203,6 +203,22 @@ test('a ticket in Finalize counts as in progress and cannot be moved by hand', a
   assert.strictEqual((await request(app).delete('/api/task-board/cards/' + card.id)).status, 400, 'running in Finalize');
 });
 
+test('a ticket waiting in Finalize moves back to ToDo or Ready, never while Finalize runs', async () => {
+  const lib = require('../lib/task-board');
+  const card = await addCard({ title: 'Again', project: SLUG });
+  await withWorkflow(SLUG);
+  lib.mutateCard(card.id, c => { c.column = 'finalize'; c.finalized = false; c.worktree = 'wt'; });
+  assert.strictEqual((await move(card.id, 'todo')).status, 400, 'running in Finalize');
+  lib.mutateCard(card.id, c => { c.finalized = true; });
+  let res = await move(card.id, 'todo');
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual([res.body.card.column, res.body.card.finalized], ['todo', false]);
+  lib.mutateCard(card.id, c => { c.column = 'finalize'; c.finalized = true; });
+  res = await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  assert.deepStrictEqual([res.body.card.column, res.body.card.finalized], ['ready', false]);
+});
+
 test('a Finalize ticket waiting to be merged no longer counts as in progress and can be deleted', async () => {
   const lib = require('../lib/task-board');
   const card = await addCard({ title: 'Waiting', project: SLUG });
