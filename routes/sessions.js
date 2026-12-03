@@ -750,6 +750,26 @@ router.get('/:slug/sessions/:sessionId/input-state', wrapRoute((req, res) => {
   });
 }));
 
+/** GET …/keep-awake — { on } for a session running in a CM terminal, 404 otherwise */
+router.get('/:slug/sessions/:sessionId/keep-awake', wrapRoute((req, res) => {
+  const p = validateSessionParams(req, res);
+  if (!p) return;
+  const result = terminalServer.getKeepAwake(p.slug, p.sessionId);
+  if (!result) return res.status(404).json({ error: 'This session does not run in a CM terminal' });
+  res.json(result);
+}));
+
+/** PUT …/keep-awake { on } — keep the PC awake while this session's claude works */
+router.put('/:slug/sessions/:sessionId/keep-awake', wrapRoute((req, res) => {
+  const p = validateSessionParams(req, res);
+  if (!p) return;
+  const on = (req.body || {}).on;
+  if (typeof on !== 'boolean') return res.status(400).json({ error: 'on must be true or false' });
+  const result = terminalServer.setKeepAwake(p.slug, p.sessionId, on);
+  if (!result) return res.status(404).json({ error: 'This session does not run in a CM terminal' });
+  res.json(result);
+}));
+
 /** POST …/question/answer { toolUseId, answers } — answer an AskUserQuestion held by CM's question hook */
 router.post('/:slug/sessions/:sessionId/question/answer', wrapRoute((req, res) => {
   const p = validateSessionParams(req, res);

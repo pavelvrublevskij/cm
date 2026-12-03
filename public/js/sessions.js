@@ -1517,6 +1517,35 @@ const Sessions = {
     });
   },
 
+  /** Show the keep-awake menu item only for a session running in a CM terminal, ticked when on. */
+  async syncKeepAwakeItem() {
+    const item = document.getElementById('session-detail-keep-awake');
+    const state = Sessions.detailState || {};
+    if (!item) return;
+    let on = null;
+    if (state.slug && state.sessionId) {
+      try { on = (await api(`/api/projects/${state.slug}/sessions/${state.sessionId}/keep-awake`)).on; } catch (_) {}
+    }
+    item.style.display = on === null ? 'none' : '';
+    item.textContent = (on ? '✓ ' : '') + 'Keep PC awake while working';
+    item.dataset.on = on ? '1' : '';
+  },
+
+  async toggleKeepAwake() {
+    document.querySelectorAll('.action-menu-panel.open').forEach(p => p.classList.remove('open'));
+    const item = document.getElementById('session-detail-keep-awake');
+    const { slug, sessionId } = Sessions.detailState || {};
+    if (!item || !slug || !sessionId) return;
+    const on = !item.dataset.on;
+    try {
+      await api(`/api/projects/${slug}/sessions/${sessionId}/keep-awake`, { method: 'PUT', body: { on } });
+      toast(on ? 'The PC stays awake while this session works' : 'This session no longer keeps the PC awake');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+    Sessions.syncKeepAwakeItem();
+  },
+
   /** Ends the session everywhere: its terminal process, its active-session tracking and this tab's read-only viewer. */
   async closeDetail() {
     document.querySelectorAll('.action-menu-panel.open').forEach(p => p.classList.remove('open'));
