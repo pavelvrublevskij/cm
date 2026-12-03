@@ -700,8 +700,8 @@ body {
 }
 .session-input {
   flex: 0 0 auto;
-  padding: 8px 24px 12px;
-  border-top: 1px solid var(--border);
+  padding: 12px 24px 8px;
+  border-bottom: 1px solid var(--border);
   position: relative;
 }
 .session-input-text {
@@ -717,10 +717,10 @@ body {
 .session-input .session-input-text {
   resize: none;
 }
-/* The box sits at the bottom of the pane, so it grows upward from a grip on its top edge. */
+/* The box sits at the top of the pane, so it grows downward from a grip on its bottom edge. */
 .session-input-resize {
   position: absolute;
-  top: -4px;
+  bottom: -4px;
   left: 0;
   right: 0;
   height: 8px;
@@ -2552,6 +2552,18 @@ mark.search-highlight {
 
 .scroll-to-top.visible {
   display: flex;
+}
+
+/* New messages arrived above while the user was scrolled down. */
+.scroll-to-top.has-new::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .session-sidechain {

@@ -28,6 +28,7 @@
 
 ### Fixes
 
+- **Chat message box on top** — in Session Details the Chat box sits above the newest messages, as in the ticket preview; the scroll-up button shows a dot when new messages arrive while you're scrolled down.
 - **Security hardening** — API rate limiting, stricter name and path checks, and safer terminal launch; CodeQL now runs in CI and with `npm run codeql`.
 - **Projects sidebar refreshes itself** — new and changed projects show up within 15 seconds, no page reload needed.
 - **Sessions of removed worktrees stay with their project** — after a ticket's worktree is deleted, its sessions show in the project's Sessions list, and the worktree no longer shows as a project.
