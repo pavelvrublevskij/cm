@@ -692,7 +692,7 @@ const TaskBoard = {
     const body = `<div class="tb-editor-project" id="tb-memo-card" data-id="${escapeAttr(card.id)}">${escapeHtml(heading)}</div>`
       + formGroup('To-do', `<div id="tb-todos">${(card.todos || []).map((t, i) => TaskBoard.todoRowHtml(t, i)).join('')}</div>
           <button class="btn btn-sm" onclick="TaskBoard.addTodoRow()">+ To-do</button>`);
-    openModal({ title: 'To-dos', width: 560, body, buttons: [{ label: 'Save', primary: true, onClick: () => TaskBoard.saveMemo(card.id) }] });
+    openModal({ title: 'To-dos', width: 560, body, buttons: [{ label: 'Save', primary: true, busyLabel: 'Saving…', onClick: () => TaskBoard.saveMemo(card.id) }] });
     if (!(card.todos || []).length) setTimeout(() => { if (document.getElementById('tb-todos')) TaskBoard.addTodoRow(); }, 0);
   },
 
@@ -1148,21 +1148,21 @@ const TaskBoard = {
       + formGroup('Description / ticket number', `<textarea id="tb-notes" rows="8" placeholder="What Claude should do — this becomes your first message in the session"${ro}>${escapeHtml(card ? card.notes : '')}</textarea>`);
     const buttons = [];
     if (card && card.sessionId) {
-      buttons.push({ label: 'Open session', onClick: () => TaskBoard.openSession(card) });
+      buttons.push({ label: 'Open session', busyLabel: 'Opening…', onClick: () => TaskBoard.openSession(card) });
     }
     if (card && TaskBoard.inWorkflow(card)) {
-      buttons.push({ label: 'Stop', danger: true, onClick: () => TaskBoard.stop(card.id) });
+      buttons.push({ label: 'Stop', danger: true, busyLabel: 'Stopping…', onClick: () => TaskBoard.stop(card.id) });
     }
     if (card && TaskBoard.canDelete(card)) {
       buttons.push({ label: 'Delete', danger: true, onClick: () => TaskBoard.confirmDelete(card.id) });
     }
     if (card && card.finalized && TaskBoard.remoteStagesOf(card).length) {
-      buttons.push({ label: 'Run Post-Finalize workflow', primary: !card.worktree, onClick: () => TaskBoard.land(card.id, 'remote') });
+      buttons.push({ label: 'Run Post-Finalize workflow', primary: !card.worktree, busyLabel: 'Starting…', onClick: () => TaskBoard.land(card.id, 'remote') });
     }
     if (card && card.finalized && card.worktree) {
-      buttons.push({ label: 'Merge into ' + card.baseBranch, primary: true, onClick: () => TaskBoard.land(card.id, 'merge') });
+      buttons.push({ label: 'Merge into ' + card.baseBranch, primary: true, busyLabel: 'Merging…', onClick: () => TaskBoard.land(card.id, 'merge') });
     }
-    if (editable) buttons.push({ label: card ? 'Save' : 'Add', primary: true, onClick: () => TaskBoard.save(card) });
+    if (editable) buttons.push({ label: card ? 'Save' : 'Add', primary: true, busyLabel: card ? 'Saving…' : 'Adding…', onClick: () => TaskBoard.save(card) });
     const title = !card ? 'New ticket' : !editable ? 'Ticket' : question ? 'Follow up ticket' : 'Edit ticket';
     openModal({ title, width: 560, body, buttons });
     if (editable) {
@@ -1228,13 +1228,13 @@ const TaskBoard = {
         title: 'Close Task Board session?',
         body: `<p>This session runs the ticket <strong>${escapeHtml(name)}</strong>. Hide it to let the ticket keep running in the background, or close it to stop the workflow and move the ticket back to ToDo, marked closed.</p>`,
         buttons: [
-          { label: 'Close', danger: true, onClick: async () => {
+          { label: 'Close', danger: true, busyLabel: 'Closing…', onClick: async () => {
             answered = true;
             try { await api('/api/task-board/cards/' + encodeURIComponent(card.id) + '/stop', { method: 'POST' }); }
             catch (e) { toast(e.message, 'error'); }
             resolve(true);
           } },
-          { label: 'Hide and keep running', primary: true, onClick: async () => {
+          { label: 'Hide and keep running', primary: true, busyLabel: 'Hiding…', onClick: async () => {
             answered = true;
             try { await api('/api/task-board/cards/' + encodeURIComponent(card.id) + '/hide', { method: 'POST' }); }
             catch (e) { toast(e.message, 'error'); }
@@ -1272,7 +1272,7 @@ const TaskBoard = {
     openModal({
       title: 'Worktree kept',
       body: `<p>${escapeHtml(warning)}</p><p>Force remove discards its uncommitted changes; its branch is kept.</p>`,
-      buttons: [{ label: 'Force remove', danger: true, onClick: async () => {
+      buttons: [{ label: 'Force remove', danger: true, busyLabel: 'Removing…', onClick: async () => {
         try {
           await api('/api/task-board/worktrees/force-remove', { method: 'POST', body: { project, worktree } });
         } catch (e) {
@@ -1335,7 +1335,7 @@ const TaskBoard = {
       maximizable: true,
       headerHtml: TaskBoardFlow.helpIconHtml(),
       body: '<div id="tb-wf"></div>',
-      buttons: [{ label: 'Save', primary: true, onClick: () => TaskBoard.saveWorkflow() }],
+      buttons: [{ label: 'Save', primary: true, busyLabel: 'Saving…', onClick: () => TaskBoard.saveWorkflow() }],
       onClose: () => { TaskBoard._wf = null; }
     });
     TaskBoard.renderWorkflow();
@@ -1428,7 +1428,7 @@ const TaskBoard = {
       title: 'Post-Finalize workflow — ' + decodeName(slug),
       width: 760,
       body: '<div id="tb-pf"></div>',
-      buttons: [{ label: 'Save', primary: true, onClick: () => TaskBoard.savePostFinalize() }],
+      buttons: [{ label: 'Save', primary: true, busyLabel: 'Saving…', onClick: () => TaskBoard.savePostFinalize() }],
       onClose: () => { TaskBoard._pf = null; }
     });
     TaskBoard.renderRemote();
@@ -1696,7 +1696,7 @@ const TaskBoard = {
     openModal({
       title: 'Add project lane',
       body: formGroup('Project', Projects.selectHtml('tb-lane-project', null, { filter: free })),
-      buttons: [{ label: 'Add', primary: true, onClick: async () => {
+      buttons: [{ label: 'Add', primary: true, busyLabel: 'Adding…', onClick: async () => {
         const slug = document.getElementById('tb-lane-project').value;
         try {
           await api('/api/task-board/lanes/' + encodeURIComponent(slug), { method: 'PUT', body: {} });
