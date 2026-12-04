@@ -291,8 +291,23 @@ const ManagerSettings = {
   async loadMaxParallel() {
     const input = document.getElementById('board-max-parallel');
     if (!input) return;
-    try { input.value = String((await api('/api/task-board/settings')).maxParallel); }
+    const keepAwake = document.getElementById('board-keep-awake');
+    try {
+      const settings = await api('/api/task-board/settings');
+      input.value = String(settings.maxParallel);
+      if (keepAwake) keepAwake.checked = settings.keepAwake;
+    }
     catch (e) { toast('Failed to load Task Board settings: ' + e.message, 'error'); }
+  },
+
+  async saveBoardKeepAwake(on) {
+    try {
+      await api('/api/task-board/settings', { method: 'PUT', body: { keepAwake: on } });
+      toast(on ? 'The PC stays awake while Task Board sessions work' : 'Task Board sessions no longer keep the PC awake');
+    } catch (e) {
+      toast(e.message, 'error');
+      ManagerSettings.loadMaxParallel();
+    }
   },
 
   async saveMaxParallel(value) {
