@@ -27,6 +27,8 @@
 - **Close icon on every dialog** — a × in the dialog's title bar closes it, like Cancel.
 - **Chat next to the terminal** — the session's conversation moved to the right pane as a Chat (beta) tab next to Terminal; Terminal opens by default.
 
+- **Keep PC awake** — a session's ⋮ menu and a CM Settings switch for Task Board sessions keep the PC from sleeping or hibernating while Claude works.
+
 ### Fixes
 
 - **Chat message box on top** — in Session Details the Chat box sits above the newest messages, as in the ticket preview; the scroll-up button shows a dot when new messages arrive while you're scrolled down.
