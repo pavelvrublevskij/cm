@@ -6,7 +6,7 @@ const { safeSlug, safeJoin, wrapRoute, backup } = require('../lib/file-helpers')
 const { CLAUDE_DIR } = require('../lib/paths');
 const planCache = require('../lib/plan-cache');
 const { getProjectUsageMap, getSessionUsage, calcCost } = require('../lib/usage-index');
-const { decodeSlug, parentSlug } = require('../lib/slug');
+const { decodeSlug, parentSlug, sessionDir } = require('../lib/slug');
 const { listProjectDirs, removedWorktreeSlugs } = require('../lib/project-list');
 const { scanSession, firstMeaningfulPrompt } = require('../lib/session-scan');
 const terminalServer = require('../lib/terminal-server');
@@ -722,7 +722,7 @@ router.post('/:slug/sessions/:sessionId/resume', wrapRoute((req, res) => {
   const filePath = path.join(dir, sessionId + '.jsonl');
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Session not found' });
 
-  const projectPath = decodeSlug(req.params.slug);
+  const projectPath = sessionDir(req.params.slug);
   try {
     terminalServer.disconnectFor(req.params.slug, sessionId, 'Resumed in OS terminal.');
     launchTerminal(projectPath, `claude --resume "${sessionId}"`);
