@@ -2,6 +2,7 @@ const router = require('express').Router();
 const { wrapRoute } = require('../lib/file-helpers');
 const board = require('../lib/task-board');
 const runner = require('../lib/task-board-runner');
+const terminalServer = require('../lib/terminal-server');
 const fs = require('fs');
 const path = require('path');
 const { headInfo, cachedWorktreeStatus, clearWorktreeStatusCache } = require('../lib/git');
@@ -75,6 +76,7 @@ router.put('/cards/:id/memo', wrapRoute((req, res) => {
 /** POST /api/task-board/cards/:id/move — { column, index } */
 router.post('/cards/:id/move', wrapRoute((req, res) => {
   const { column, index } = req.body || {};
+  if (runner.landingBusy(req.params.id)) return send(res, { error: 'the ticket is being merged' });
   const result = board.moveCard(req.params.id, String(column || ''), index);
   send(res, result);
   if (!result.error && !result.notFound) runner.schedule();
@@ -150,16 +152,25 @@ router.put('/lanes/:slug', wrapRoute((req, res) => {
   if (!result.error && !result.notFound) runner.schedule();
 }));
 
-/** GET /api/task-board/settings — { maxParallel }: tickets a Parallel lane runs at once */
+/**
+ * GET /api/task-board/settings — { maxParallel, keepAwake }: tickets a Parallel lane runs at once,
+ * and whether board sessions keep the PC awake while they work
+ */
 router.get('/settings', wrapRoute((req, res) => {
-  res.json({ maxParallel: board.maxParallel() });
+  res.json({ maxParallel: board.maxParallel(), keepAwake: board.keepAwake() });
 }));
 
-/** PUT /api/task-board/settings — { maxParallel } */
+/** PUT /api/task-board/settings — { maxParallel } and/or { keepAwake } */
 router.put('/settings', wrapRoute((req, res) => {
-  const result = board.setMaxParallel((req.body || {}).maxParallel);
+  const body = req.body || {};
+  if ('keepAwake' in body && typeof body.keepAwake !== 'boolean') return send(res, { error: 'Keep awake must be true or false' });
+  const result = {};
+  if ('maxParallel' in body || !('keepAwake' in body)) Object.assign(result, board.setMaxParallel(body.maxParallel));
+  if (!result.error && 'keepAwake' in body) Object.assign(result, board.setKeepAwake(body.keepAwake));
   send(res, result);
-  if (!result.error) runner.schedule();
+  if (result.error) return;
+  runner.schedule();
+  terminalServer.refreshKeepAwake();
 }));
 
 /** DELETE /api/task-board/lanes/:slug — only an empty lane */

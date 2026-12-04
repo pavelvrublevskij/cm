@@ -335,6 +335,20 @@ test('subagents: one of two stopping keeps running; a stage result advances and 
   assert.strictEqual((await cardOf(card.id)).run.status, 'needs_input');
 });
 
+test('subagents: a stage result also has the terminal forget the pty subagents (keep awake)', async () => {
+  const forgotten = [];
+  startDriver(0, { forgetSubagents: entry => forgotten.push(entry) });
+  await setStages(['Plan', 'Build']);
+  const card = await addTicket({ notes: 'x' });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await hook(0, 'SubagentStart', { agentId: 'agent-1' });
+  await hook(0, 'Stop', { lastAssistantMessage: 'Waiting.' });
+  assert.strictEqual(forgotten.length, 0);
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  assert.deepStrictEqual(forgotten, [spawned[0].entry]);
+});
+
 test('subagents: a needs_input result forgets them; an auth notification keeps the ticket running', async () => {
   await setStages(['Plan']);
   const card = await addTicket({ notes: 'x' });
@@ -724,7 +738,7 @@ function resetMaxParallel() {
 
 test('the parallel limit is a CM setting: 3 by default, 1 to 10', async () => {
   resetMaxParallel();
-  assert.deepStrictEqual((await request(app).get('/api/task-board/settings')).body, { maxParallel: 3 });
+  assert.deepStrictEqual((await request(app).get('/api/task-board/settings')).body, { maxParallel: 3, keepAwake: false });
   for (const bad of [0, 11, 2.5, 'x']) {
     assert.strictEqual((await request(app).put('/api/task-board/settings').send({ maxParallel: bad })).status, 400);
   }
@@ -1042,6 +1056,21 @@ test('a Merge whose base conflicts with the ticket branch resumes its session to
   assert.strictEqual((await cardOf(cards[1].id)).run.message, 'Merged into feature-x');
   assert.ok(resumed.entry.terminated);
   assert.strictEqual(fs.readFileSync(path.join(GIT_ROOT, 'same.txt'), 'utf-8').trim(), 'both');
+});
+
+test('a ticket cannot be moved out of Finalize while its Merge runs', async () => {
+  makeRepo();
+  await parallelLane(GIT_SLUG, ['Plan']);
+  const [card] = await readyTickets(GIT_SLUG, 1);
+  await until(() => spawned.length === 1);
+  await toWaitingInFinalize(card, 0, 'fix/x');
+  const merging = request(app).post(`/api/task-board/cards/${card.id}/merge`).then(r => r);
+  await until(() => runner.landingBusy(card.id));
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'todo' });
+  assert.strictEqual(res.status, 400);
+  assert.match(res.body.error, /being merged/);
+  assert.strictEqual((await merging).status, 200);
+  assert.strictEqual((await cardOf(card.id)).column, 'done');
 });
 
 test('Merge pulls the base from its upstream first and merges it into the ticket branch', async () => {

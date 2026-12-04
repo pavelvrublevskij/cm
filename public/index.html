@@ -681,8 +681,9 @@
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-shrink:0">
               <div class="action-menu">
-                <button class="btn btn-sm action-menu-btn" onclick="event.stopPropagation(); Sessions.toggleActionMenu(this)" aria-label="More actions">&#8942;</button>
+                <button class="btn btn-sm action-menu-btn" onclick="event.stopPropagation(); Sessions.toggleActionMenu(this); Sessions.syncKeepAwakeItem()" aria-label="More actions">&#8942;</button>
                 <div class="action-menu-panel">
+                  <button class="action-menu-item" id="session-detail-keep-awake" style="display:none" onclick="event.stopPropagation(); Sessions.toggleKeepAwake()" title="While claude works in this session, the PC does not go to sleep or hibernate on idle">Keep PC awake while working</button>
                   <button class="action-menu-item" onclick="event.stopPropagation(); Sessions.renameDetail()">Rename</button>
                   <button class="action-menu-item" onclick="event.stopPropagation(); Sessions.copyIdDetail()">Copy session ID</button>
                   <button class="action-menu-item" onclick="event.stopPropagation(); Sessions.downloadTranscript()">Download transcript (.jsonl)</button>
@@ -762,15 +763,15 @@
                   </div>
                   <hr class="session-messages-divider">
                 </div>
-                <div class="session-messages-pane" id="session-messages-pane">
-                  <div id="session-messages" class="chat-container"></div>
-                </div>
                 <div class="session-input" id="session-input" style="display:none">
-                  <div class="session-input-resize" onmousedown="SessionInput.startResize(event)" title="Drag to resize"></div>
                   <textarea id="session-input-text" class="session-input-text" rows="2"
                     placeholder="Message Claude — Enter to send, Shift+Enter for a new line"
                     onkeydown="SessionInput.onKeyDown(event)"></textarea>
                   <div class="session-input-note" id="session-input-note"></div>
+                  <div class="session-input-resize" onmousedown="SessionInput.startResize(event)" title="Drag to resize"></div>
+                </div>
+                <div class="session-messages-pane" id="session-messages-pane">
+                  <div id="session-messages" class="chat-container"></div>
                 </div>
                 <button class="scroll-to-top" id="scroll-to-top-btn" onclick="Sessions.scrollToTop()" aria-label="Scroll to top" title="Scroll to top">&#8593;</button>
               </div><!-- end session-messages-wrap -->
@@ -865,6 +866,11 @@
                 <button class="btn btn-sm" onclick="ManagerSettings.saveMaxParallel()">Save</button>
                 <button class="btn btn-sm" onclick="ManagerSettings.saveMaxParallel(3)">Reset Default (3)</button>
               </div>
+              <div class="subtitle" style="margin:12px 0 12px">While a Task Board session works, the PC does not go to sleep or hibernate on idle.</div>
+              <label class="session-tool-toggle" for="board-keep-awake" style="margin:0">
+                <input type="checkbox" id="board-keep-awake" onchange="ManagerSettings.saveBoardKeepAwake(this.checked)">
+                Keep PC awake while Task Board sessions work
+              </label>
             </section>
 
             <section class="settings-panel" data-section="editor">
