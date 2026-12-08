@@ -891,13 +891,36 @@ test('Finalize and Done cards show a to-dos button with the open count, or done/
   assert.match(html, /tb-memo-count--open">1</);
   assert.match(html, /title="1 open to-do"/);
   assert.match(TaskBoard.cardHtml(card, [], true), /tb-card-memo/);
-  assert.doesNotMatch(TaskBoard.cardHtml({ ...card, column: 'todo' }, [], false), /tb-card-memo/);
+  assert.doesNotMatch(TaskBoard.cardHtml({ ...card, column: 'todo', todos: [] }, [], false), /tb-card-memo/);
   const done = TaskBoard.memoIconHtml({ ...card, todos: [{ text: 'a', done: true }, { text: 'b', done: true }] });
   assert.match(done, /tb-card-memo--has"/);
   assert.match(done, /tb-memo-count">2\/2</);
   const empty = TaskBoard.memoIconHtml({ ...card, todos: [] });
   assert.doesNotMatch(empty, /--has|tb-memo-count/);
   assert.match(empty, /title="Add to-dos"/);
+});
+
+test('to-dos stay visible on other stages, read-only there', () => {
+  const card = { id: '9', title: 'T', notes: '', project: 'C--work-zeta', column: 'todo', closed: false, todos: [{ text: 'a', done: true }, { text: 'b', done: false }] };
+  for (const column of ['todo', 'ready', 'stage-1']) {
+    assert.match(TaskBoard.cardHtml({ ...card, column }, [], false), /tb-memo-count--open">1</);
+    assert.match(TaskBoard.cardHtml({ ...card, column }, [], true), /tb-card-memo/);
+  }
+  const modals = [];
+  context.openModal = m => { modals.push(m); };
+  context.formGroup = (label, input) => `<label>${label}</label>${input}`;
+  context.setTimeout = () => {};
+  TaskBoard.board = { projects: {}, cards: [card] };
+  TaskBoard.openMemo('9');
+  assert.deepStrictEqual(modals[0].buttons.length, 0);
+  assert.strictEqual(modals[0].cancelLabel, 'Close');
+  assert.match(modals[0].body, /value="b" readonly/);
+  assert.match(modals[0].body, /disabled/);
+  assert.doesNotMatch(modals[0].body, /addTodoRow|todoToTicket|× |&times;/);
+  TaskBoard.board.cards[0] = { ...card, column: 'done' };
+  TaskBoard.openMemo('9');
+  assert.strictEqual(modals[1].buttons[0].label, 'Save');
+  assert.match(modals[1].body, /addTodoRow/);
 });
 
 test('a ticket with an unchecked to-do cannot be deleted', () => {
