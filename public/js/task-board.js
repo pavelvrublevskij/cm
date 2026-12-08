@@ -660,12 +660,12 @@ const TaskBoard = {
   },
 
   /**
-   * To-dos button on a Finalize/Done card: a filled badge with the open count while any is unchecked,
-   * done/total once all are checked, faint (shown on hover) when there are none.
+   * To-dos button: a filled badge with the open count while any is unchecked, done/total once all are
+   * checked, faint (shown on hover) when there are none. On other stages only when it has to-dos.
    */
   memoIconHtml(card) {
-    if (!TaskBoard.MEMO_COLUMNS.includes(card.column)) return '';
     const todos = card.todos || [];
+    if (!TaskBoard.MEMO_COLUMNS.includes(card.column) && !todos.length) return '';
     const open = todos.filter(t => !t.done).length;
     const count = open ? `<span class="tb-memo-count tb-memo-count--open">${open}</span>`
       : todos.length ? `<span class="tb-memo-count">${todos.length}/${todos.length}</span>` : '';
@@ -674,8 +674,14 @@ const TaskBoard = {
         onclick="event.stopPropagation(); TaskBoard.openMemo('${escapeAttr(card.id)}')"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M2.5 1.75v11.5c0 .14.11.25.25.25h3.17a.75.75 0 0 1 0 1.5H2.75A1.75 1.75 0 0 1 1 13.25V1.75C1 .78 1.78 0 2.75 0h8.5C12.22 0 13 .78 13 1.75v7.74a.75.75 0 0 1-1.5 0V1.75a.25.25 0 0 0-.25-.25h-8.5a.25.25 0 0 0-.25.25Zm13.06 9.48-4.25 4.25a.75.75 0 0 1-1.06 0l-2.25-2.25a.75.75 0 1 1 1.06-1.06l1.72 1.72 3.72-3.72a.75.75 0 1 1 1.06 1.06ZM4 4.75A.75.75 0 0 1 4.75 4h4.5a.75.75 0 0 1 0 1.5h-4.5A.75.75 0 0 1 4 4.75Zm0 3A.75.75 0 0 1 4.75 7h2.5a.75.75 0 0 1 0 1.5h-2.5A.75.75 0 0 1 4 7.75Z"/></svg>${count}</button>`;
   },
 
-  /** index: the to-do's place in the saved list; none for a row added in the dialog. */
-  todoRowHtml(todo, index) {
+  /** index: the to-do's place in the saved list; none for a row added in the dialog. readonly: shown only, no controls. */
+  todoRowHtml(todo, index, readonly) {
+    if (readonly) {
+      return `<div class="tb-todo-row">
+        <input type="checkbox" class="tb-todo-done"${todo.done ? ' checked' : ''} disabled>
+        <input type="text" class="tb-todo-text" value="${escapeAttr(todo.text)}" readonly>
+      </div>`;
+    }
     return `<div class="tb-todo-row"${Number.isInteger(index) ? ` data-index="${index}"` : ''}>
         <input type="checkbox" class="tb-todo-done"${todo.done ? ' checked' : ''}>
         <input type="text" class="tb-todo-text" maxlength="300" value="${escapeAttr(todo.text)}" placeholder="To-do">
@@ -684,16 +690,19 @@ const TaskBoard = {
       </div>`;
   },
 
-  /** Own to-do list on a Finalize/Done ticket — for the user only, never sent to Claude. */
+  /** Own to-do list on a ticket — for the user only, never sent to Claude. Editable in Finalize/Done, read-only elsewhere. */
   openMemo(id) {
     const card = TaskBoard.findCard(id);
     if (!card) return;
+    const editable = TaskBoard.MEMO_COLUMNS.includes(card.column);
     const heading = card.title || (card.notes || '').trim().split('\n')[0];
+    const rows = (card.todos || []).map((t, i) => TaskBoard.todoRowHtml(t, i, !editable)).join('');
     const body = `<div class="tb-editor-project" id="tb-memo-card" data-id="${escapeAttr(card.id)}">${escapeHtml(heading)}</div>`
-      + formGroup('To-do', `<div id="tb-todos">${(card.todos || []).map((t, i) => TaskBoard.todoRowHtml(t, i)).join('')}</div>
-          <button class="btn btn-sm" onclick="TaskBoard.addTodoRow()">+ To-do</button>`);
-    openModal({ title: 'To-dos', width: 560, body, buttons: [{ label: 'Save', primary: true, busyLabel: 'Saving…', onClick: () => TaskBoard.saveMemo(card.id) }] });
-    if (!(card.todos || []).length) setTimeout(() => { if (document.getElementById('tb-todos')) TaskBoard.addTodoRow(); }, 0);
+      + formGroup('To-do', `<div id="tb-todos">${rows}</div>`
+        + (editable ? '<button class="btn btn-sm" onclick="TaskBoard.addTodoRow()">+ To-do</button>' : ''));
+    const buttons = editable ? [{ label: 'Save', primary: true, busyLabel: 'Saving…', onClick: () => TaskBoard.saveMemo(card.id) }] : [];
+    openModal({ title: 'To-dos', width: 560, body, buttons, cancelLabel: editable ? undefined : 'Close' });
+    if (editable && !(card.todos || []).length) setTimeout(() => { if (document.getElementById('tb-todos')) TaskBoard.addTodoRow(); }, 0);
   },
 
   addTodoRow() {
