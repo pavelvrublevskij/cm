@@ -1313,7 +1313,13 @@ const Sessions = {
 
       const container = document.getElementById('session-messages');
       if (!container) return;
+      const scroller = Sessions.scrollContainer();
+      const scrolledAway = !!scroller && scroller.scrollTop > 0;
       container.insertAdjacentHTML('afterbegin', html);
+      if (scrolledAway) {
+        const topBtn = document.getElementById('scroll-to-top-btn');
+        if (topBtn) { topBtn.classList.add('has-new'); topBtn.classList.add('visible'); }
+      }
       addCodeCopyButtons(container);
       Sessions.applyQuestions();
 
@@ -1336,10 +1342,13 @@ const Sessions = {
       Sessions._scrollTarget.removeEventListener('scroll', Sessions._scrollHandler);
     }
     const topBtn = document.getElementById('scroll-to-top-btn');
-    if (topBtn) topBtn.classList.remove('visible');
+    if (topBtn) { topBtn.classList.remove('visible'); topBtn.classList.remove('has-new'); }
     Sessions._scrollHandler = () => {
       const { scrollTop, scrollHeight, clientHeight } = scroller;
-      if (topBtn) topBtn.classList.toggle('visible', scrollTop > 400);
+      if (topBtn) {
+        if (scrollTop <= 0) topBtn.classList.remove('has-new');
+        topBtn.classList.toggle('visible', scrollTop > 400 || topBtn.classList.contains('has-new'));
+      }
       if (Sessions.detailState.loading || !Sessions.detailState.hasMore) return;
       if (scrollTop + clientHeight >= scrollHeight - 300) {
         Sessions.loadMore();
@@ -1515,6 +1524,35 @@ const Sessions = {
       const el = document.getElementById(id);
       if (el) el.style.display = running ? '' : 'none';
     });
+  },
+
+  /** Show the keep-awake menu item only for a session running in a CM terminal, ticked when on. */
+  async syncKeepAwakeItem() {
+    const item = document.getElementById('session-detail-keep-awake');
+    const state = Sessions.detailState || {};
+    if (!item) return;
+    let on = null;
+    if (state.slug && state.sessionId) {
+      try { on = (await api(`/api/projects/${state.slug}/sessions/${state.sessionId}/keep-awake`)).on; } catch (_) {}
+    }
+    item.style.display = on === null ? 'none' : '';
+    item.textContent = (on ? '✓ ' : '') + 'Keep PC awake while working';
+    item.dataset.on = on ? '1' : '';
+  },
+
+  async toggleKeepAwake() {
+    document.querySelectorAll('.action-menu-panel.open').forEach(p => p.classList.remove('open'));
+    const item = document.getElementById('session-detail-keep-awake');
+    const { slug, sessionId } = Sessions.detailState || {};
+    if (!item || !slug || !sessionId) return;
+    const on = !item.dataset.on;
+    try {
+      await api(`/api/projects/${slug}/sessions/${sessionId}/keep-awake`, { method: 'PUT', body: { on } });
+      toast(on ? 'The PC stays awake while this session works' : 'This session no longer keeps the PC awake');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+    Sessions.syncKeepAwakeItem();
   },
 
   /** Ends the session everywhere: its terminal process, its active-session tracking and this tab's read-only viewer. */

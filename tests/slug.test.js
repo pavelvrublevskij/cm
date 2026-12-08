@@ -2,7 +2,7 @@ const { test, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
-const { decodeSlug } = require('../lib/slug');
+const { decodeSlug, sessionDir } = require('../lib/slug');
 
 const TMP_BASE = path.join(__dirname, 'tmp', `slug-test-${process.pid}`);
 
@@ -80,6 +80,23 @@ test('decodeSlug resolves a path running through a symlinked directory', () => {
     : target.replace(/^\//, '').replace(/\//g, '-');
 
   assert.strictEqual(path.resolve(decodeSlug(slug)), path.resolve(target));
+});
+
+function slugFor(dir) {
+  return process.platform === 'win32'
+    ? `${dir[0].toUpperCase()}--${dir.slice(3).replace(/[\\/._]/g, '-')}`
+    : dir.replace(/^\//, '').replace(/[/._]/g, '-');
+}
+
+test('sessionDir runs a removed worktree\'s sessions in its project, and keeps a live worktree', () => {
+  const project = mkTmpRoot('wtproj');
+  const live = path.join(project, '.claude', 'worktrees', 'cm-live');
+  fs.mkdirSync(live, { recursive: true });
+  const slug = slugFor(project);
+
+  assert.strictEqual(path.resolve(sessionDir(slug)), path.resolve(project));
+  assert.strictEqual(path.resolve(sessionDir(slug + '--claude-worktrees-cm-live')), path.resolve(live));
+  assert.strictEqual(path.resolve(sessionDir(slug + '--claude-worktrees-cm-gone')), path.resolve(project));
 });
 
 after(() => {

@@ -360,6 +360,7 @@ if (require.main === module) {
       spawn: terminalServer.spawnBackground,
       bind: terminalServer.bindSessionId,
       trackHook: terminalServer.trackHookEvent,
+      forgetSubagents: terminalServer.forgetSubagents,
       reveal: terminalServer.reveal,
       hide: terminalServer.hide,
       url: `http://${HOST}:${PORT}`

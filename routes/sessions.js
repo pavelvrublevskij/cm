@@ -6,7 +6,7 @@ const { safeSlug, safeJoin, wrapRoute, backup } = require('../lib/file-helpers')
 const { CLAUDE_DIR } = require('../lib/paths');
 const planCache = require('../lib/plan-cache');
 const { getProjectUsageMap, getSessionUsage, calcCost } = require('../lib/usage-index');
-const { decodeSlug, parentSlug } = require('../lib/slug');
+const { decodeSlug, parentSlug, sessionDir } = require('../lib/slug');
 const { listProjectDirs, removedWorktreeSlugs } = require('../lib/project-list');
 const { scanSession, firstMeaningfulPrompt } = require('../lib/session-scan');
 const terminalServer = require('../lib/terminal-server');
@@ -722,7 +722,7 @@ router.post('/:slug/sessions/:sessionId/resume', wrapRoute((req, res) => {
   const filePath = path.join(dir, sessionId + '.jsonl');
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Session not found' });
 
-  const projectPath = decodeSlug(req.params.slug);
+  const projectPath = sessionDir(req.params.slug);
   try {
     terminalServer.disconnectFor(req.params.slug, sessionId, 'Resumed in OS terminal.');
     launchTerminal(projectPath, `claude --resume "${sessionId}"`);
@@ -748,6 +748,26 @@ router.get('/:slug/sessions/:sessionId/input-state', wrapRoute((req, res) => {
     state: terminalServer.inputState(p.slug, p.sessionId),
     questions: terminalServer.heldQuestions(p.slug, p.sessionId)
   });
+}));
+
+/** GET …/keep-awake — { on } for a session running in a CM terminal, 404 otherwise */
+router.get('/:slug/sessions/:sessionId/keep-awake', wrapRoute((req, res) => {
+  const p = validateSessionParams(req, res);
+  if (!p) return;
+  const result = terminalServer.getKeepAwake(p.slug, p.sessionId);
+  if (!result) return res.status(404).json({ error: 'This session does not run in a CM terminal' });
+  res.json(result);
+}));
+
+/** PUT …/keep-awake { on } — keep the PC awake while this session's claude works */
+router.put('/:slug/sessions/:sessionId/keep-awake', wrapRoute((req, res) => {
+  const p = validateSessionParams(req, res);
+  if (!p) return;
+  const on = (req.body || {}).on;
+  if (typeof on !== 'boolean') return res.status(400).json({ error: 'on must be true or false' });
+  const result = terminalServer.setKeepAwake(p.slug, p.sessionId, on);
+  if (!result) return res.status(404).json({ error: 'This session does not run in a CM terminal' });
+  res.json(result);
 }));
 
 /** POST …/question/answer { toolUseId, answers } — answer an AskUserQuestion held by CM's question hook */
