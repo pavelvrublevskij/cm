@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const { wrapRoute } = require('../lib/file-helpers');
 const { decodeSlug, parentSlug } = require('../lib/slug');
-const { getModelPricingMap, calcCostMultiModel, addTokens, emptyTokens, buildIndex } = require('../lib/usage-index');
+const { getModelPricingMap, calcCostMultiModel, addTokens, emptyTokens, buildIndex, getProjectIndex } = require('../lib/usage-index');
 const { getLastFetchedAt, PRICING_URL, resolveModelPrice } = require('../lib/pricing');
 const { getFilteredByModel, sumByModel, aggregateByPeriod } = require('../lib/usage-filters');
 const marks = require('../lib/usage-marks');
@@ -91,7 +91,7 @@ router.get('/summary', wrapRoute((req, res) => {
 /** GET /api/usage/project/:slug */
 router.get('/project/:slug', wrapRoute((req, res) => {
   const { from, to, fromTime, toTime } = filterDateRange(req);
-  const index = buildIndex();
+  const index = getProjectIndex(req.params.slug);
   const totals = emptyTokens();
   const byModel = {};
   let sessionCount = 0;
