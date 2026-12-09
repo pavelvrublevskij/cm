@@ -83,5 +83,9 @@ test('stripPastedTags removes pasted_content wrappers and keeps the pasted text'
   assert.strictEqual(stripPastedTags('<pasted_content id="02a1">\nFix the title\n</pasted_content id="02a1">'), 'Fix the title');
   assert.strictEqual(stripPastedTags('see <pasted_content id="x1">log line</pasted_content id="x1"> here'), 'see log line here');
   assert.strictEqual(stripPastedTags('plain prompt'), 'plain prompt');
+  // Tag text inside a paste is escaped by Claude Code; it is shown as written.
+  assert.strictEqual(stripPastedTags('<pasted_content id="a">see <\\pasted_content id=" here</pasted_content id="a">'), 'see <pasted_content id=" here');
+  // Typed tag text that is not a whole wrapper is left alone.
+  assert.strictEqual(stripPastedTags('titles show <pasted_content id=" fix a -> b'), 'titles show <pasted_content id=" fix a -> b');
   assert.strictEqual(stripPastedTags(undefined), '');
 });

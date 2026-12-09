@@ -333,15 +333,16 @@ function searchProjectSessions(slug, dir, query) {
 
     // Also check title/metadata fields (custom title, index summary, first prompt)
     const meta = indexMeta[sessionId];
+    const metaFirstPrompt = stripPastedTags(meta?.firstPrompt);
     if (q && snippets.length === 0) {
-      const metaSnippet = extractMetaSnippet([customTitle, meta?.summary, meta?.firstPrompt, firstPrompt], q, qLower);
+      const metaSnippet = extractMetaSnippet([customTitle, meta?.summary, metaFirstPrompt, firstPrompt], q, qLower);
       if (metaSnippet) snippets.push(metaSnippet);
     }
 
     if (q && snippets.length === 0) continue;
 
     if (hasFilters) {
-      const name = customTitle || meta?.summary || meta?.firstPrompt || firstPrompt;
+      const name = customTitle || meta?.summary || metaFirstPrompt || firstPrompt;
       const filterSnippets = matchFilters(filters, { ...facts, name, branches: gitBranches });
       if (!filterSnippets) continue;
       snippets.unshift(...filterSnippets);
@@ -351,7 +352,7 @@ function searchProjectSessions(slug, dir, query) {
       slug,
       sessionId,
       summary: customTitle || meta?.summary || '',
-      firstPrompt: stripPastedTags(meta?.firstPrompt) || firstPrompt,
+      firstPrompt: metaFirstPrompt || firstPrompt,
       messageCount: meta?.messageCount || messageCount,
       created: meta?.created || created,
       modified: meta?.modified || modified,

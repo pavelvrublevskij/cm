@@ -1704,6 +1704,35 @@ test('a stage message Claude Code wraps in <pasted_content> counts as submitted:
   assert.deepStrictEqual([c.column, c.run.unsent], ['finalize', undefined]);
 });
 
+test('ticket notes holding pasted_content tag text still count the stage message as submitted', async () => {
+  manualDriver();
+  const stages = await setStages(['Plan', 'Build']);
+  const card = await addTicket({ notes: 'I see some <pasted_content id=" in titles' });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await until(() => lastPaste(0));
+  // Claude Code escapes the tag text inside its own wrapper.
+  const inner = lastPaste(0).replace(/<pasted_content/g, '<\\pasted_content');
+  await hook(0, 'UserPromptSubmit', { prompt: `\n\n<pasted_content id="02a1">\n${inner}\n</pasted_content id="02a1">` });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.run.unsent], [stages[1].id, undefined]);
+});
+
+test('ticket notes starting with a whole pasted_content tag still count the stage message as submitted', async () => {
+  manualDriver();
+  const stages = await setStages(['Plan', 'Build']);
+  const card = await addTicket({ notes: '<pasted_content id="x">old paste</pasted_content id="x"> shows in titles' });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await until(() => lastPaste(0));
+  const inner = lastPaste(0).replace(/<(\/?)pasted_content/g, '<\\$1pasted_content');
+  await hook(0, 'UserPromptSubmit', { prompt: `<pasted_content id="02a1">\n${inner}\n</pasted_content id="02a1">` });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.run.unsent], [stages[1].id, undefined]);
+});
+
 test('a stage whose message was not sent is not skipped by a done from the stage before', async () => {
   manualDriver();
   const stages = await setStages(['Plan', 'Build', 'Review']);
