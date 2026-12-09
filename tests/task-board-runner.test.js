@@ -140,6 +140,29 @@ test('stageMessage leads with the ticket on stage 1 and names skills and agents'
   assert.strictEqual(runner.stageMessage({ title: 'Only title', notes: '' }, stages, 0).split('\n')[0], 'Only title');
 });
 
+test('messages carry the lane\'s general rule: Never push by default, the user\'s text, or none', async () => {
+  const stages = [{ title: 'Plan', type: 'prompt', ref: '', prompt: 'Plan it' }];
+  const cards = [{ project: SLUG }, { project: SLUG, worktree: 'cm-00000000', baseBranch: 'main' }];
+  const messages = () => [runner.stageMessage(cards[0], stages, 0), runner.finalizeMessage(cards[0]),
+    runner.finalizeMessage(cards[1]), runner.conflictMessage(cards[1])];
+  await request(app).put('/api/task-board/lanes/' + SLUG).send({});
+  const put = rule => request(app).put('/api/task-board/lanes/' + SLUG + '/workflow').send({ rule });
+  for (const m of messages()) assert.match(m, /\n\nGeneral rule for this project: Never push\.\n\n/);
+  assert.strictEqual((await request(app).get('/api/task-board/lanes/' + SLUG + '/workflow')).body.rule, 'Never push.');
+  assert.strictEqual((await put('  Push to origin after each commit.\nNo force push. ')).status, 200);
+  for (const m of messages()) {
+    assert.match(m, /\n\nGeneral rule for this project: Push to origin after each commit\.\nNo force push\.\n\n/);
+    assert.doesNotMatch(m, /never push/i);
+  }
+  assert.match(messages()[2], /Do not switch branches\./);
+  assert.strictEqual((await request(app).get('/api/task-board/lanes/' + SLUG + '/workflow')).body.rule, 'Push to origin after each commit.\nNo force push.');
+  assert.strictEqual((await put('x'.repeat(2001))).status, 400);
+  assert.strictEqual((await put(5)).status, 400);
+  await put('');
+  for (const m of messages()) assert.doesNotMatch(m, /General rule|never push/i);
+  assert.ok(!runner.remoteStageMessage(cards[0], stages, 0).includes('General rule'));
+});
+
 test('stageMessage asks a workflow stage to use the Workflow tool and wait for it', () => {
   const stages = [{ title: 'Deep review', type: 'workflow', ref: '', prompt: 'Review by dimension' }];
   assert.match(runner.stageMessage({}, stages, 0), /Use a workflow \(the Workflow tool\) for this stage, and wait for it to finish before you end this stage\.\nReview by dimension/);

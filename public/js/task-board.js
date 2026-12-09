@@ -1400,6 +1400,9 @@ const TaskBoard = {
     const empty = wf.stages.length ? '' : '<div class="tb-col-empty">No stages yet — use Recommend, or add a stage.</div>';
     return `${top}
       <p class="tb-wf-dim tb-wf-note">Keep every stage up to Finalize local: no push, pull request or calls to other systems. Put those in the Post-Finalize workflow.</p>
+      <label class="tb-wf-rule">General rule <span class="tb-wf-dim">— sent to Claude with every stage up to Finalize</span>
+        <textarea id="tb-wf-rule" rows="2" maxlength="2000" oninput="TaskBoard._wf.rule = this.value">${escapeHtml(wf.rule || '')}</textarea>
+      </label>
       <div class="tb-wf-footer">
         <button class="btn btn-sm" onclick="TaskBoard.wfAdd()"${wf.stages.length >= 10 ? ' disabled' : ''}>+ Add stage</button>
         <button class="btn btn-sm" onclick="TaskBoard.wfRecommend()" title="Pick stages from this project's skills by name and description — no AI">Recommend</button>
@@ -1686,7 +1689,7 @@ const TaskBoard = {
   async saveWorkflow() {
     const wf = TaskBoard._wf;
     try {
-      await api('/api/task-board/lanes/' + encodeURIComponent(wf.slug) + '/workflow', { method: 'PUT', body: { stages: wf.stages } });
+      await api('/api/task-board/lanes/' + encodeURIComponent(wf.slug) + '/workflow', { method: 'PUT', body: { stages: wf.stages, rule: wf.rule } });
     } catch (e) {
       toast(e.message, 'error');
       return false;
