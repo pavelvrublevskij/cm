@@ -7790,6 +7790,27 @@ body.git-split-dragging {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tb-pl-tickets .tb-viz-ticket { align-items: flex-start; }
+.tb-pl-tickets .tb-viz-dot { margin-top: 5px; }
+.tb-viz-text--full {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+  line-height: 1.4;
+}
+.tb-viz-title, .tb-viz-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.tb-viz-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
 #task-board-body:has(> .tb-rd-lane) {
   display: flex;
   flex-direction: column;

@@ -707,7 +707,7 @@ test('a re-render keeps each lane\'s horizontal scroll position', () => {
     querySelectorAll: () => current,
     set innerHTML(_) { current = lanes(['C--work-alpha', 'C--work-zeta']); }
   };
-  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) } });
+  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) }, getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0' }) });
   context.localStorage = { getItem: k => (k === TaskBoard.COMPACT_KEY ? '0' : null), setItem() {} };
   const board = TaskBoard.board;
   TaskBoard.board = BOARD;
@@ -716,6 +716,7 @@ test('a re-render keeps each lane\'s horizontal scroll position', () => {
   assert.strictEqual(current[0].cols.scrollLeft, 0);
   assert.strictEqual(current[1].cols.scrollLeft, 240);
   delete context.localStorage;
+  delete context.getComputedStyle;
   TaskBoard.board = board;
 });
 
@@ -724,13 +725,14 @@ test('a re-render keeps the board animations phase (Radar sweep, Pipeline track)
   let anims = [loop()];
   // A new array on each swap: only animations read after the redraw count
   const body = { querySelectorAll: () => [], set innerHTML(_) { anims = [loop()]; }, getAnimations: () => anims };
-  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) } });
+  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) }, getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0' }) });
   context.localStorage = { getItem: () => null, setItem() {} };
   const board = TaskBoard.board;
   TaskBoard.board = BOARD;
   TaskBoard.render();
   assert.strictEqual(anims[0].startTime, 0);
   delete context.localStorage;
+  delete context.getComputedStyle;
   TaskBoard.board = board;
 });
 
@@ -1960,6 +1962,74 @@ test('a Pipeline lane without main stages offers Set up, even when it has Post-F
   const board = { projects: { p: { stages: [], remoteStages: [{ id: 's-r1', title: 'Push' }] } }, cards: [] };
   assert.match(TaskBoard.pipelineLaneHtml(board, 'p'), /No workflow yet/);
   assert.doesNotMatch(TaskBoard.pipelineLaneHtml(POST_BOARD, 'p'), /No workflow yet/);
+});
+
+test('Pipeline stations share the lane width, never narrower than PL_STATION_W', () => {
+  assert.strictEqual(TaskBoard.plStationWidth(5, 1400), 280);
+  assert.strictEqual(TaskBoard.plStationWidth(5, 500), TaskBoard.PL_STATION_W);
+  assert.strictEqual(TaskBoard.plStationWidth(5, undefined), TaskBoard.PL_STATION_W);
+  const n = TaskBoard.stations(POST_BOARD, 'p').length;
+  const pl = TaskBoard.pipelineLaneHtml(POST_BOARD, 'p', n * 200 + 3);
+  assert.match(pl, new RegExp(`class="tb-pl-map" style="width:${n * 200}px"`));
+  assert.match(pl, /grid-template-columns:repeat\(\d+, 200px\)/);
+  assert.match(pl, new RegExp(`<svg class="tb-pl-svg" width="${n * 200}"`));
+  assert.match(TaskBoard.viewHtml(POST_BOARD, [], 'pipeline', n * 200), /repeat\(\d+, 200px\)/);
+});
+
+test('the lane width is the board body less its padding and the lane border', () => {
+  context.getComputedStyle = () => ({ paddingLeft: '16px', paddingRight: '16px' });
+  assert.strictEqual(TaskBoard.plLaneWidth({ clientWidth: 1000 }), 965);
+  delete context.getComputedStyle;
+});
+
+test('the Pipeline view redraws when the board width changes, not in other views or during a drag', () => {
+  let fire;
+  context.ResizeObserver = class { constructor(cb) { fire = cb; } observe() {} };
+  context.getComputedStyle = () => ({ paddingLeft: '0', paddingRight: '0' });
+  let view = 'pipeline';
+  context.localStorage = { getItem: k => (k === TaskBoard.VIEW_KEY ? view : null), setItem() {} };
+  const doc = context.document;
+  context.document = { querySelector: () => null };
+  const el = { clientWidth: 1002 };
+  const render = TaskBoard.render;
+  let renders = 0;
+  TaskBoard.render = () => { renders++; };
+  TaskBoard._bodyResize = null;
+  TaskBoard._plWidth = 999;
+  TaskBoard.observeBodyWidth(el);
+  fire();
+  assert.strictEqual(renders, 0, 'same width');
+  el.clientWidth = 0;
+  fire();
+  assert.strictEqual(renders, 0, 'board hidden');
+  el.clientWidth = 1402;
+  TaskBoard._drag = {};
+  fire();
+  assert.strictEqual(renders, 0, 'during a drag');
+  TaskBoard._drag = null;
+  view = 'board';
+  fire();
+  assert.strictEqual(renders, 0, 'another view');
+  view = 'pipeline';
+  fire();
+  assert.strictEqual(renders, 1);
+  TaskBoard.render = render;
+  TaskBoard._bodyResize = null;
+  context.document = doc;
+  delete context.ResizeObserver;
+  delete context.getComputedStyle;
+  delete context.localStorage;
+});
+
+test('a Pipeline ticket shows its heading and description; Radar only the heading', () => {
+  const titled = { id: 't', title: 'Fix <it>', notes: 'Line one\nLine two', column: 'todo' };
+  const html = TaskBoard.vizTicketHtml(titled, '', true);
+  assert.match(html, /<span class="tb-viz-title">Fix &lt;it&gt;<\/span><span class="tb-viz-desc">Line one\nLine two<\/span>/);
+  const untitled = TaskBoard.vizTicketHtml({ id: 'u', title: '', notes: 'Heading\nRest of it', column: 'todo' }, '', true);
+  assert.match(untitled, /<span class="tb-viz-title">Heading<\/span><span class="tb-viz-desc">Rest of it<\/span>/);
+  assert.doesNotMatch(TaskBoard.vizTicketHtml({ id: 'v', title: 'Only', notes: '', column: 'todo' }, '', true), /tb-viz-desc/);
+  assert.doesNotMatch(TaskBoard.vizTicketHtml(titled, 'tag'), /tb-viz-desc|tb-viz-title/);
+  assert.match(TaskBoard.pipelineLaneHtml(POST_BOARD, 'p'), /tb-viz-text--full/);
 });
 
 test('Pipeline and Radar show the Post-Finalize stages as stations after Finalize', () => {
