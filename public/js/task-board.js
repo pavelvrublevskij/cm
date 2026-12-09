@@ -501,7 +501,9 @@ const TaskBoard = {
         const cols = lane.querySelector('.tb-cols');
         if (cols) scroll[lane.dataset.lane] = cols.scrollLeft;
       });
-      el.innerHTML = TaskBoard.viewHtml(TaskBoard.board, TaskBoard.hidden(), TaskBoard.view());
+      TaskBoard._plWidth = TaskBoard.plLaneWidth(el);
+      el.innerHTML = TaskBoard.viewHtml(TaskBoard.board, TaskBoard.hidden(), TaskBoard.view(), TaskBoard._plWidth);
+      TaskBoard.observeBodyWidth(el);
       TaskBoard.checkPreview();
       el.querySelectorAll('.tb-lane[data-lane]').forEach(lane => {
         const cols = lane.querySelector('.tb-cols');
@@ -556,6 +558,16 @@ const TaskBoard = {
     }
     TaskBoard._laneResize.disconnect();
     el.querySelectorAll('.tb-cols').forEach(cols => TaskBoard._laneResize.observe(cols));
+  },
+
+  /** Pipeline stations share the board's width, so the Pipeline view is redrawn when that width changes (not during a drag). */
+  observeBodyWidth(el) {
+    if (typeof ResizeObserver === 'undefined' || TaskBoard._bodyResize) return;
+    TaskBoard._bodyResize = new ResizeObserver(() => {
+      if (!el.clientWidth || TaskBoard.view() !== 'pipeline' || TaskBoard.pollPaused()) return;
+      if (TaskBoard.plLaneWidth(el) !== TaskBoard._plWidth) TaskBoard.render();
+    });
+    TaskBoard._bodyResize.observe(el);
   },
 
   /** The chosen view; before one was chosen, Compact unless the old Compact switch was turned off. */
@@ -913,13 +925,13 @@ const TaskBoard = {
   },
 
   /** The board in the chosen view: Board / Compact (Kanban), Pipeline (subway map) or Radar (one for the shown projects). Pure, for tests. */
-  viewHtml(board, hidden, view) {
+  viewHtml(board, hidden, view, width) {
     if (view !== 'pipeline' && view !== 'radar') return TaskBoard.html(board, hidden, view === 'compact');
     const keys = TaskBoard.laneKeys(board);
     if (!keys.length) return TaskBoard.html(board, hidden);
     const shown = keys.filter(k => !hidden.includes(k));
     const body = !shown.length ? '<div class="empty-state"><p>All lanes are hidden.</p></div>'
-      : view === 'radar' ? TaskBoard.radarHtml(board, shown) : shown.map(k => TaskBoard.pipelineLaneHtml(board, k)).join('');
+      : view === 'radar' ? TaskBoard.radarHtml(board, shown) : shown.map(k => TaskBoard.pipelineLaneHtml(board, k, width)).join('');
     return TaskBoard.chipsHtml(keys, hidden, view === 'radar') + body;
   },
 
@@ -953,6 +965,12 @@ const TaskBoard = {
     return card.title || (card.notes || '').trim().split('\n')[0];
   },
 
+  /** The description shown under the heading: the notes, less their first line when that is the heading. */
+  vizDescOf(card) {
+    const notes = (card.notes || '').trim();
+    return (card.title ? notes : notes.split('\n').slice(1).join('\n')).trim();
+  },
+
   /** Pipeline/Radar lane head: name, project branch (withBranch, Pipeline), ticket count, Workflow and + Ticket. */
   vizHeadHtml(board, key, cards, withBranch) {
     const k = escapeAttr(key);
@@ -970,15 +988,27 @@ const TaskBoard = {
 
   PL_STATION_W: 150,
 
+  /** A Pipeline station's width: the lane's width shared by its n stations, at least PL_STATION_W. */
+  plStationWidth(n, width) {
+    return Math.max(TaskBoard.PL_STATION_W, Math.floor((width || 0) / n));
+  },
+
+  /** The width a Pipeline lane has inside the board body (its padding, the lane border and 1px for subpixel rounding taken off). */
+  plLaneWidth(el) {
+    const cs = getComputedStyle(el);
+    return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 3;
+  },
+
   /**
    * Pipeline view: the lane is a subway line, its stations ToDo → Ready → stages → Finalize → Done.
    * Condition branches and jumps arc over the line; a station glows while a ticket in it runs and
-   * blinks while one waits for the user. Tickets are listed under their station.
+   * blinks while one waits for the user. Tickets are listed under their station. width: the lane's
+   * width, shared by the stations (see plStationWidth).
    */
-  pipelineLaneHtml(board, key) {
+  pipelineLaneHtml(board, key, width) {
     const cards = (board.cards || []).filter(c => c.project === key);
     const stations = TaskBoard.stations(board, key);
-    const W = TaskBoard.PL_STATION_W, Y = 46, n = stations.length;
+    const n = stations.length, W = TaskBoard.plStationWidth(n, width), Y = 46;
     const x = i => i * W + W / 2;
     const index = id => stations.findIndex(s => s.id === (id === 'done' ? 'finalize' : id));
     const at = stations.map(s => cards.filter(s.has || (s.id === 'finalize' ? c => c.column === 'finalize' && !TaskBoard.inPost(c) : c => c.column === s.id)));
@@ -1010,7 +1040,7 @@ const TaskBoard = {
     const cols = stations.map((s, i) => `<div class="tb-pl-col"${s.post ? '' : ` data-lane="${escapeAttr(key)}" data-column="${escapeAttr(s.id)}"
           ondragover="TaskBoard.onDragOver(event)" ondragleave="TaskBoard.onDragLeave(event)" ondrop="TaskBoard.onDrop(event)"`}>
         <div class="tb-pl-name" title="${escapeAttr(s.title)}">${escapeHtml(s.title)}</div>
-        <div class="tb-pl-tickets">${at[i].map(c => TaskBoard.vizTicketHtml(c)).join('')}</div>
+        <div class="tb-pl-tickets">${at[i].map(c => TaskBoard.vizTicketHtml(c, '', true)).join('')}</div>
       </div>`).join('');
     const empty = !((board.projects[key] || {}).stages || []).length ? `<div class="tb-pl-empty">No workflow yet <button class="btn btn-sm" onclick="TaskBoard.openWorkflow('${escapeAttr(key)}')">Set up</button></div>` : '';
     return `<section class="tb-lane tb-pl-lane" data-lane="${escapeAttr(key)}">${TaskBoard.vizHeadHtml(board, key, cards, true)}${empty}
@@ -1022,11 +1052,17 @@ const TaskBoard = {
   /**
    * A ticket in the Pipeline view and the Radar legend: a status dot, its heading, the to-do and delete
    * icons; drag moves it, hover previews it, click opens it. tag: optional text after the heading (Radar).
+   * withDesc (Pipeline): the heading wraps and the description follows it, each clamped to two lines.
    */
-  vizTicketHtml(card, tag) {
+  vizTicketHtml(card, tag, withDesc) {
+    const heading = TaskBoard.kindIconHtml(card) + escapeHtml(TaskBoard.headingOf(card));
+    const desc = withDesc ? TaskBoard.vizDescOf(card) : '';
+    const text = withDesc
+      ? `<span class="tb-viz-text tb-viz-text--full"><span class="tb-viz-title">${heading}</span>${desc ? `<span class="tb-viz-desc">${escapeHtml(desc)}</span>` : ''}</span>`
+      : `<span class="tb-viz-text">${heading}</span>`;
     return `<div class="tb-viz-ticket tb-viz--${TaskBoard.vizStatus(card)}" draggable="true" data-id="${escapeAttr(card.id)}"
         ondragstart="TaskBoard.onDragStart(event)" ondragend="TaskBoard.onDragEnd(event)" onclick="TaskBoard.openCard('${escapeAttr(card.id)}')">
-        <span class="tb-viz-dot"></span><span class="tb-viz-text">${TaskBoard.kindIconHtml(card)}${escapeHtml(TaskBoard.headingOf(card))}</span>
+        <span class="tb-viz-dot"></span>${text}
         ${tag ? `<span class="tb-viz-tag" title="${escapeAttr(tag)}">${escapeHtml(tag)}</span>` : ''}
         ${TaskBoard.memoIconHtml(card)}
         ${TaskBoard.deleteIconHtml(card)}
