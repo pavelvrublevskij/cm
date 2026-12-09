@@ -8,7 +8,7 @@ const planCache = require('../lib/plan-cache');
 const { getProjectUsageMap, getSessionUsage, calcCost } = require('../lib/usage-index');
 const { decodeSlug, parentSlug, sessionDir } = require('../lib/slug');
 const { listProjectDirs, removedWorktreeSlugs } = require('../lib/project-list');
-const { scanSession, firstMeaningfulPrompt } = require('../lib/session-scan');
+const { scanSession, firstMeaningfulPrompt, stripPastedTags } = require('../lib/session-scan');
 const terminalServer = require('../lib/terminal-server');
 const activeSessions = require('../lib/active-sessions');
 const { stampActive, listAllActiveSessions } = require('../lib/session-status');
@@ -54,6 +54,7 @@ function sessionTitle(meta) {
 }
 
 function normalizePrompt(text) {
+  text = stripPastedTags(text);
   const m = (text || '').match(/<command-name>(\/[\w-]+)<\/command-name>/);
   if (!m) return (text || '');
   const args = (text || '').match(/<command-args>([\s\S]*?)<\/command-args>/);
@@ -132,7 +133,7 @@ function listProjectSessions(slug, dir, showArchived) {
         slug,
         sessionId: e.sessionId,
         summary: e.summary || '',
-        firstPrompt: e.firstPrompt || '',
+        firstPrompt: stripPastedTags(e.firstPrompt),
         messageCount: e.messageCount || 0,
         created: e.created || null,
         modified: e.modified || null,
@@ -332,15 +333,16 @@ function searchProjectSessions(slug, dir, query) {
 
     // Also check title/metadata fields (custom title, index summary, first prompt)
     const meta = indexMeta[sessionId];
+    const metaFirstPrompt = stripPastedTags(meta?.firstPrompt);
     if (q && snippets.length === 0) {
-      const metaSnippet = extractMetaSnippet([customTitle, meta?.summary, meta?.firstPrompt, firstPrompt], q, qLower);
+      const metaSnippet = extractMetaSnippet([customTitle, meta?.summary, metaFirstPrompt, firstPrompt], q, qLower);
       if (metaSnippet) snippets.push(metaSnippet);
     }
 
     if (q && snippets.length === 0) continue;
 
     if (hasFilters) {
-      const name = customTitle || meta?.summary || meta?.firstPrompt || firstPrompt;
+      const name = customTitle || meta?.summary || metaFirstPrompt || firstPrompt;
       const filterSnippets = matchFilters(filters, { ...facts, name, branches: gitBranches });
       if (!filterSnippets) continue;
       snippets.unshift(...filterSnippets);
@@ -350,7 +352,7 @@ function searchProjectSessions(slug, dir, query) {
       slug,
       sessionId,
       summary: customTitle || meta?.summary || '',
-      firstPrompt: meta?.firstPrompt || firstPrompt,
+      firstPrompt: metaFirstPrompt || firstPrompt,
       messageCount: meta?.messageCount || messageCount,
       created: meta?.created || created,
       modified: meta?.modified || modified,
