@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 
 require('./helpers/app');
-const { scanSession, firstMeaningfulPrompt } = require('../lib/session-scan');
+const { scanSession, firstMeaningfulPrompt, stripPastedTags } = require('../lib/session-scan');
 
 const TMP = path.join(os.tmpdir(), `cm-session-scan-${process.pid}`);
 before(() => fs.mkdirSync(TMP, { recursive: true }));
@@ -77,4 +77,11 @@ test('scanSession hasPlan follows the plan stems passed in', () => {
 
 test('scanSession returns null for a missing file', () => {
   assert.strictEqual(scanSession(path.join(TMP, 'nope.jsonl')), null);
+});
+
+test('stripPastedTags removes pasted_content wrappers and keeps the pasted text', () => {
+  assert.strictEqual(stripPastedTags('<pasted_content id="02a1">\nFix the title\n</pasted_content id="02a1">'), 'Fix the title');
+  assert.strictEqual(stripPastedTags('see <pasted_content id="x1">log line</pasted_content id="x1"> here'), 'see log line here');
+  assert.strictEqual(stripPastedTags('plain prompt'), 'plain prompt');
+  assert.strictEqual(stripPastedTags(undefined), '');
 });
