@@ -156,6 +156,23 @@ const WF = {
 };
 Flow.prepare(WF);
 
+test('the workflow editor has the general rule as an editable text, saved with the stages', async () => {
+  const html = TaskBoard.workflowHtml(Object.assign({}, WF, { rule: 'Never <push>.' }));
+  assert.match(html, /<textarea id="tb-wf-rule"[^>]*oninput="TaskBoard\._wf\.rule = this\.value">Never &lt;push&gt;\.<\/textarea>/);
+  const realApi = context.api, realToast = context.toast, realLoad = TaskBoard.load;
+  let sent;
+  context.api = async (url, opts) => { sent = opts; };
+  context.toast = () => {};
+  TaskBoard.load = () => {};
+  TaskBoard._wf = Object.assign({}, WF, { rule: 'Push when done' });
+  try {
+    await TaskBoard.saveWorkflow();
+  } finally {
+    context.api = realApi; context.toast = realToast; TaskBoard.load = realLoad; TaskBoard._wf = null;
+  }
+  assert.strictEqual(sent.body.rule, 'Push when done');
+});
+
 test('the workflow editor draws Ready, the stages and Done, with arrows between them', () => {
   const html = TaskBoard.workflowHtml(WF);
   assert.match(html, /data-node="ready"/);
