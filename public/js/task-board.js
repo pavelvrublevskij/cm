@@ -1188,9 +1188,14 @@ const TaskBoard = {
     const question = followUp && editable
       ? '<p class="tb-editor-question">What should change? Edit the notes or add follow-up requirements/questions.</p>'
       : '';
+    const posts = (card && card.postSessions) || [];
+    const postLinks = posts.length
+      ? formGroup('Post-Finalize sessions', posts.map(p => `<a href="${escapeAttr('#session-detail/' + (p.sessionSlug || card.project) + '/' + p.sessionId)}" onclick="this.closest('.modal-overlay').remove()">${escapeHtml(p.title)}</a>`).join(' · '))
+      : '';
     const body = question + projectField
       + formGroup('Title (optional)', `<input type="text" id="tb-title" value="${escapeAttr(card ? card.title : '')}"${ro}>`)
-      + formGroup('Description / ticket number', `<textarea id="tb-notes" rows="8" placeholder="What Claude should do — this becomes your first message in the session"${ro}>${escapeHtml(card ? card.notes : '')}</textarea>`);
+      + formGroup('Description / ticket number', `<textarea id="tb-notes" rows="8" placeholder="What Claude should do — this becomes your first message in the session"${ro}>${escapeHtml(card ? card.notes : '')}</textarea>`)
+      + postLinks;
     const buttons = [];
     if (card && card.sessionId) {
       buttons.push({ label: 'Open session', busyLabel: 'Opening…', onClick: () => TaskBoard.openSession(card) });
@@ -1471,7 +1476,7 @@ const TaskBoard = {
       toast(e.message, 'error');
       return;
     }
-    TaskBoard._pf = { slug, available: data.available || [], remoteStages: JSON.parse(JSON.stringify(data.remoteStages || [])) };
+    TaskBoard._pf = { slug, available: data.available || [], remoteStages: JSON.parse(JSON.stringify(data.remoteStages || [])), remoteSessions: data.remoteSessions || 'shared' };
     openModal({
       title: 'Post-Finalize workflow — ' + decodeName(slug),
       width: 760,
@@ -1485,7 +1490,7 @@ const TaskBoard = {
   async savePostFinalize() {
     const pf = TaskBoard._pf;
     try {
-      await api('/api/task-board/lanes/' + encodeURIComponent(pf.slug) + '/workflow', { method: 'PUT', body: { remoteStages: pf.remoteStages } });
+      await api('/api/task-board/lanes/' + encodeURIComponent(pf.slug) + '/workflow', { method: 'PUT', body: { remoteStages: pf.remoteStages, remoteSessions: pf.remoteSessions } });
     } catch (e) {
       toast(e.message, 'error');
       return false;
@@ -1519,6 +1524,10 @@ const TaskBoard = {
     }).join('');
     return `<div class="tb-wf-remote">
         <p class="tb-wf-dim">Optional. Run by hand on a ticket waiting in Finalize, one after another, then the ticket goes to Done. Here a stage may push, open a pull request or call other systems.</p>
+        ${formGroup('Sessions', `<select id="tb-pf-sessions" onchange="TaskBoard._pf.remoteSessions = this.value">${
+          [['shared', 'One new session for all stages'], ['stage', 'A new session for each stage']]
+            .map(([v, label]) => `<option value="${v}"${v === (wf.remoteSessions || 'shared') ? ' selected' : ''}>${label}</option>`).join('')
+        }</select>`)}
         ${rows ? `<ol class="tb-wf-remote-list">${rows}</ol>` : ''}
         <button class="btn btn-sm" onclick="TaskBoard.wfRemoteAdd()"${list.length >= 10 ? ' disabled' : ''}>+ Add stage</button>
       </div>`;

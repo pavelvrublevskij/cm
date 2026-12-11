@@ -1503,7 +1503,10 @@ test('saving only the Post-Finalize stages leaves the main workflow\'s skills sn
   assert.strictEqual(JSON.parse(fs.readFileSync(paths.TASK_BOARD_FILE, 'utf8')).projects[SLUG].skillsSnapshot, 'stale');
 });
 
-test('with remote stages a ticket waits in Finalize; Run remote resumes its session, runs each stage, then Done', async () => {
+const POST_SID = '99999999-8888-7777-6666-555555555555';
+const POST_SID2 = '99999999-8888-7777-6666-444444444444';
+
+test('with remote stages a ticket waits in Finalize; Run remote starts one new session for all stages, then Done', async () => {
   await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
   const card = await plainTicketToFinalize();
   assert.deepStrictEqual([card.column, card.finalized, card.run.message], ['finalize', true, 'Ready: run the Post-Finalize workflow']);
@@ -1515,23 +1518,61 @@ test('with remote stages a ticket waits in Finalize; Run remote resumes its sess
   assert.deepStrictEqual([res.body.card.finalized, res.body.card.remoteStage, res.body.card.run.message], [false, 0, 'Post-Finalize 1/2: Push']);
   assert.strictEqual(spawned.length, 2);
   assert.deepStrictEqual(Object.keys(spawned[1].opts.env).sort(), ['CM_BOARD_CARD', 'CM_BOARD_TOKEN', 'CM_BOARD_URL'], 'no secrets in the env');
-  assert.deepStrictEqual(spawned[1].opts.args.slice(-2), ['--resume', SID]);
+  assert.ok(!spawned[1].opts.args.includes('--resume'), 'a new session, not the ticket\'s');
   assert.strictEqual((await request(app).post(`/api/task-board/cards/${card.id}/remote`)).status, 400, 'only once');
 
-  await hook(1, 'SessionStart', { sessionId: SID });
+  await hook(1, 'SessionStart', { sessionId: POST_SID });
   const first = pasted(spawned[1].entry)[0];
-  assert.match(first, /^\[Task Board · Post-Finalize stage 1\/2: Push\]\n\nRemote Push/);
+  assert.match(first, /^\[Task Board · Post-Finalize stage 1\/2: Push\]\n\nThe ticket:\n/);
+  assert.match(first, /Finalize ran the tests and they pass\.\n\nRemote Push/);
   assert.ok(!/secret|environment variable/i.test(first));
-  assert.ok(!first.includes('never push'));
-  assert.deepStrictEqual((await request(app).get('/api/task-board/session/' + SID)).body.stage, { remote: true, index: 0, total: 2, title: 'Push' });
+  assert.ok(!/never push|General rule/i.test(first));
+  assert.deepStrictEqual((await request(app).get('/api/task-board/session/' + POST_SID)).body.stage, { remote: true, index: 0, total: 2, title: 'Push' });
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.sessionId, c.ticketSession.sessionId], [POST_SID, SID]);
 
   await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
-  assert.match(pasted(spawned[1].entry)[1], /^\[Task Board · Post-Finalize stage 2\/2: Notify\]/);
+  assert.match(pasted(spawned[1].entry)[1], /^\[Task Board · Post-Finalize stage 2\/2: Notify\]\n\nRemote Notify/);
+  assert.strictEqual(spawned.length, 2, 'the same Post-Finalize session');
   assert.strictEqual((await cardOf(card.id)).run.message, 'Post-Finalize 2/2: Notify');
   await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
   const done = await cardOf(card.id);
   assert.deepStrictEqual([done.column, done.finalized, done.remoteStage, done.run.message], ['done', false, undefined, 'Post-Finalize workflow finished']);
   assert.ok(spawned[1].entry.terminated);
+  assert.deepStrictEqual([done.sessionId, done.ticketSession], [SID, undefined], 'the ticket\'s own session is back');
+  assert.deepStrictEqual(done.postSessions.map(p => [p.sessionId, p.title]), [[POST_SID, 'Post-Finalize']]);
+});
+
+test('with a new session for each stage, every Post-Finalize stage starts its own session', async () => {
+  await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  let res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ remoteSessions: 'nope' });
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'invalid Post-Finalize sessions']);
+  res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ remoteSessions: 'stage' });
+  assert.strictEqual(res.body.remoteSessions, 'stage');
+  assert.strictEqual((await request(app).get(`/api/task-board/lanes/${SLUG}/workflow`)).body.remoteSessions, 'stage');
+  const card = await plainTicketToFinalize();
+  await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  await hook(1, 'SessionStart', { sessionId: POST_SID });
+  await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  assert.ok(spawned[1].entry.terminated, 'stage 1\'s session ends');
+  assert.strictEqual(spawned.length, 3);
+  assert.ok(!spawned[2].opts.args.includes('--resume'));
+  let c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.remoteStage, c.sessionId, c.run.message], ['finalize', 1, null, 'Post-Finalize 2/2: Notify'], 'the old session ending does not stop the run');
+  await hook(2, 'SessionStart', { sessionId: POST_SID2 });
+  assert.match(pasted(spawned[2].entry)[0], /^\[Task Board · Post-Finalize stage 2\/2: Notify\]\n\nThe ticket:\n[\s\S]*Remote Notify/);
+  await hook(2, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.sessionId], ['done', SID]);
+  assert.deepStrictEqual(c.postSessions.map(p => [p.sessionId, p.title]), [[POST_SID, 'Push'], [POST_SID2, 'Notify']]);
+});
+
+test('a worktree ticket\'s new Post-Finalize session is told its branch and base', () => {
+  const card = { title: 'Fix login', notes: 'ABC-1', worktree: 'cm-1', gitBranch: 'fix/login', baseBranch: 'main', subprojects: [{ path: 'api', gitBranch: 'fix/login', baseBranch: 'dev' }] };
+  const text = runner.remoteStageMessage(card, [{ title: 'Push', type: 'prompt', prompt: 'git push' }], 0, true);
+  assert.match(text, /The ticket:\nFix login\n\nABC-1\n\nThis folder is the ticket's worktree on branch "fix\/login", started from "main"\./);
+  assert.match(text, /"api" on branch "fix\/login" from "dev"/);
+  assert.ok(!runner.remoteStageMessage(card, [{ title: 'Push', type: 'prompt', prompt: 'x' }], 0).includes('The ticket:'));
 });
 
 test('stopping a remote run leaves the ticket waiting in Finalize, ready to run again', async () => {
@@ -1542,6 +1583,7 @@ test('stopping a remote run leaves the ticket waiting in Finalize, ready to run 
   const c = await cardOf(card.id);
   assert.deepStrictEqual([c.column, c.finalized, c.closed, c.remoteStage, c.run.message],
     ['finalize', true, false, undefined, 'Post-Finalize workflow ended: Stopped from the Task Board.']);
+  assert.strictEqual(c.sessionId, SID, 'the ticket\'s own session is back');
   assert.strictEqual((await request(app).post(`/api/task-board/cards/${card.id}/remote`)).status, 200);
   assert.strictEqual(spawned.length, 3);
   await request(app).post(`/api/task-board/cards/${card.id}/stop`);
@@ -1561,12 +1603,14 @@ test('on start-up, a ticket in a remote stage resumes it', async () => {
   await setRemoteLane(SLUG, ['Plan'], ['Push']);
   const card = await plainTicketToFinalize();
   await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  await hook(1, 'SessionStart', { sessionId: POST_SID });
   runner._reset();
   spawned = [];
   startDriver();
   assert.strictEqual(spawned.length, 1);
-  assert.deepStrictEqual(spawned[0].opts.args.slice(-2), ['--resume', SID]);
-  await hook(0, 'SessionStart', { sessionId: SID });
+  assert.deepStrictEqual(spawned[0].opts.args.slice(-2), ['--resume', POST_SID], 'its Post-Finalize session');
+  await hook(0, 'SessionStart', { sessionId: POST_SID });
+  assert.strictEqual((await cardOf(card.id)).postSessions.length, 1, 'resuming adds no session');
   const text = pasted(spawned[0].entry)[0];
   assert.match(text, /CM was restarted/);
   assert.match(text, /\[Task Board · Post-Finalize stage 1\/1: Push\]/);

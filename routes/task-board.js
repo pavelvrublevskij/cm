@@ -183,10 +183,10 @@ router.get('/lanes/:slug/workflow', wrapRoute((req, res) => {
   send(res, board.getWorkflow(req.params.slug));
 }));
 
-/** PUT /api/task-board/lanes/:slug/workflow — { stages?, remoteStages?, rule? } (each kept when left out) */
+/** PUT /api/task-board/lanes/:slug/workflow — { stages?, remoteStages?, rule?, remoteSessions? } (each kept when left out) */
 router.put('/lanes/:slug/workflow', wrapRoute((req, res) => {
   const body = req.body || {};
-  send(res, board.saveWorkflow(req.params.slug, body.stages, body.remoteStages, body.rule));
+  send(res, board.saveWorkflow(req.params.slug, body.stages, body.remoteStages, body.rule, body.remoteSessions));
 }));
 
 /** POST /api/task-board/lanes/:slug/workflow/dismiss — keep the stages after a skill change */

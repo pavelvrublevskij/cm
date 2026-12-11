@@ -1918,6 +1918,35 @@ test('the Post-Finalize editor lists its stages, each with name, type, skill and
   assert.doesNotMatch(TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [] })), /tb-wf-remote-list/);
 });
 
+test('the Post-Finalize editor picks one new session for all stages or one per stage', () => {
+  context.formGroup = (label, input) => `<label>${label}</label>${input}`;
+  const html = TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [] }));
+  assert.match(html, /<label>Sessions<\/label><select id="tb-pf-sessions"/);
+  assert.match(html, /<option value="shared" selected>One new session for all stages<\/option><option value="stage">A new session for each stage<\/option>/);
+  assert.match(TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [], remoteSessions: 'stage' })), /<option value="stage" selected>/);
+});
+
+test('a ticket window links its Post-Finalize sessions', () => {
+  let modal = null;
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    setTimeout: () => {},
+    Projects: { data: [{ slug: 'p' }], selectHtml: () => '' }
+  });
+  TaskBoard.board = {
+    projects: { p: {} },
+    cards: [
+      { id: 'd', project: 'p', column: 'done', sessionId: 's1', postSessions: [{ sessionId: 'a1', sessionSlug: 'wt', title: 'Push <x>' }, { sessionId: 'a2', title: 'PR' }] },
+      { id: 'e', project: 'p', column: 'done', sessionId: 's2' }
+    ]
+  };
+  TaskBoard.openEditor('d');
+  assert.match(modal.body, /<label>Post-Finalize sessions<\/label><a href="#session-detail\/wt\/a1"[^>]*>Push &lt;x&gt;<\/a> · <a href="#session-detail\/p\/a2"[^>]*>PR<\/a>/);
+  TaskBoard.openEditor('e');
+  assert.doesNotMatch(modal.body, /Post-Finalize sessions/);
+});
+
 test('the main workflow editor has no Post-Finalize list, and says to keep stages up to Finalize local', () => {
   const html = TaskBoard.workflowHtml(Object.assign({}, WF, { remoteStages: [{ id: 's-r1', title: 'Push', type: 'prompt', ref: '', prompt: 'git push' }] }));
   assert.doesNotMatch(html, /tb-wf-remote/);
