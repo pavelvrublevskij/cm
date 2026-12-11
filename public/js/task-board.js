@@ -803,8 +803,17 @@ const TaskBoard = {
         ${gitBranch ? `<div class="tb-card-git" title="Ticket branch${card.baseBranch ? ', branched from ' + escapeAttr(card.baseBranch) : ''}">&#5833; ${escapeHtml(gitBranch)}${card.baseBranch ? ' &larr; ' + escapeHtml(card.baseBranch) : ''}</div>` : ''}
         ${TaskBoard.worktreeHtml(card)}
         ${branch}
-        ${TaskBoard.unsentHtml(card) || (message ? `<div class="tb-card-run">${escapeHtml(message)}</div>` : '')}
+        ${TaskBoard.unsentHtml(card) || TaskBoard.commandFailedHtml(card) || (message ? `<div class="tb-card-run">${escapeHtml(message)}</div>` : '')}
         ${TaskBoard.memoIconHtml(card)}
+      </div>`;
+  },
+
+  /** A command stage failed and waits for the user: what failed, with Run again. */
+  commandFailedHtml(card) {
+    if (!(card.run && card.run.commandFailed && TaskBoard.inWorkflow(card))) return '';
+    return `<div class="tb-card-unsent">
+        <span>${escapeHtml(card.run.message)}</span>
+        <button class="btn btn-sm" onclick="event.stopPropagation(); TaskBoard.land('${escapeAttr(card.id)}', 'rerun')">Run again</button>
       </div>`;
   },
 
@@ -1195,8 +1204,16 @@ const TaskBoard = {
     const body = question + projectField
       + formGroup('Title (optional)', `<input type="text" id="tb-title" value="${escapeAttr(card ? card.title : '')}"${ro}>`)
       + formGroup('Description / ticket number', `<textarea id="tb-notes" rows="8" placeholder="What Claude should do — this becomes your first message in the session"${ro}>${escapeHtml(card ? card.notes : '')}</textarea>`)
-      + postLinks;
+      + postLinks
+      + (card && card.run && card.run.commandFailed && card.run.output
+        ? formGroup('Command output', `<pre class="tb-cmd-output">${escapeHtml(card.run.output)}</pre>`) : '');
     const buttons = [];
+    if (card && card.hasLog) {
+      buttons.push({ label: 'Command log', busyLabel: 'Loading…', onClick: () => TaskBoard.openLog(card) });
+    }
+    if (card && card.run && card.run.commandFailed && TaskBoard.inWorkflow(card)) {
+      buttons.push({ label: 'Run again', busyLabel: 'Starting…', onClick: () => TaskBoard.land(card.id, 'rerun') });
+    }
     if (card && card.sessionId) {
       buttons.push({ label: 'Open session', busyLabel: 'Opening…', onClick: () => TaskBoard.openSession(card) });
     }
@@ -1239,6 +1256,14 @@ const TaskBoard = {
       return false;
     }
     await TaskBoard.load();
+  },
+
+  /** The full output of the ticket's command stages, in its own window. */
+  async openLog(card) {
+    let data;
+    try { data = await api('/api/task-board/cards/' + encodeURIComponent(card.id) + '/log'); } catch (e) { toast(e.message, 'error'); return false; }
+    openModal({ title: 'Command log', width: 900, resizable: true, maximizable: true,
+      body: `<pre class="tb-cmd-output tb-cmd-log">${escapeHtml(data.text || 'No commands ran yet.')}</pre>` });
   },
 
   /** A Finalize ticket waiting there: merge its branch into its base (action 'merge') or run the Post-Finalize workflow ('remote'). */
@@ -1399,7 +1424,35 @@ const TaskBoard = {
   },
 
   stageLabel(s) {
-    return s.type === 'prompt' || s.type === 'workflow' ? s.type + ': ' + s.prompt.split('\n')[0] : s.type + ': ' + s.ref;
+    return TaskBoard.REF_TYPES.includes(s.type) ? s.type + ': ' + s.ref : s.type + ': ' + s.prompt.split('\n')[0];
+  },
+
+  STAGE_TYPES: [['skill', 'Skill'], ['agent', 'Agent'], ['prompt', 'Prompt'], ['workflow', 'Workflow'], ['command', 'Command']],
+  REF_TYPES: ['skill', 'agent'],
+  SHELLS: [['bash', 'Bash'], ['sh', 'sh'], ['powershell', 'PowerShell'], ['cmd', 'cmd (Windows)']],
+  ON_FAIL: [['stop', 'Stop and wait for me'], ['claude', 'Ask Claude to fix it, then run again']],
+
+  promptLabel(s) {
+    return s.type === 'prompt' ? 'What Claude should do' : s.type === 'workflow' ? 'What the workflow should do'
+      : s.type === 'command' ? 'Commands, one per line (run in the ticket\'s folder; # comments are skipped)' : 'Extra instructions (optional)';
+  },
+
+  /** A stage switched to Command gets the platform's shell and stops on a failure. */
+  commandDefaults(s, wf) {
+    if (s.type !== 'command') { delete s.shell; delete s.onFail; return; }
+    s.shell = s.shell || wf.defaultShell || 'sh';
+    s.onFail = s.onFail || 'stop';
+  },
+
+  /**
+   * A command stage's shell and on-failure pickers; set(field, valueExpr) is the onchange call. Pure, for tests.
+   */
+  commandFieldsHtml(s, set) {
+    const options = (list, value) => list.map(([v, label]) => `<option value="${v}"${v === value ? ' selected' : ''}>${label}</option>`).join('');
+    return `<label class="tbf-field">Shell
+          <select aria-label="Shell" onchange="${set('shell', 'this.value')}">${options(TaskBoard.SHELLS, s.shell)}</select></label>
+        <label class="tbf-field">If a command fails
+          <select aria-label="If a command fails" onchange="${set('onFail', 'this.value')}">${options(TaskBoard.ON_FAIL, s.onFail)}</select></label>`;
   },
 
   /** A skill stage whose skill only the user can run (disable-model-invocation): it would stall. */
@@ -1476,7 +1529,7 @@ const TaskBoard = {
       toast(e.message, 'error');
       return;
     }
-    TaskBoard._pf = { slug, available: data.available || [], remoteStages: JSON.parse(JSON.stringify(data.remoteStages || [])), remoteSessions: data.remoteSessions || 'shared' };
+    TaskBoard._pf = { slug, available: data.available || [], remoteStages: JSON.parse(JSON.stringify(data.remoteStages || [])), remoteSessions: data.remoteSessions || 'shared', defaultShell: data.defaultShell };
     openModal({
       title: 'Post-Finalize workflow — ' + decodeName(slug),
       width: 760,
@@ -1505,13 +1558,14 @@ const TaskBoard = {
    */
   remoteHtml(wf) {
     const list = wf.remoteStages || [];
-    const types = s => [['skill', 'Skill'], ['agent', 'Agent'], ['prompt', 'Prompt'], ['workflow', 'Workflow']]
+    const types = s => TaskBoard.STAGE_TYPES
       .map(([v, label]) => `<option value="${v}"${v === s.type ? ' selected' : ''}>${label}</option>`).join('');
     const rows = list.map((s, i) => {
-      const ref = s.type === 'prompt' || s.type === 'workflow' ? '' : `<select aria-label="${s.type === 'skill' ? 'Skill' : 'Agent'}" onchange="TaskBoard.wfRemoteSet(${i}, 'ref', this.value)">${
+      const ref = s.type === 'command' ? TaskBoard.commandFieldsHtml(s, (field, value) => `TaskBoard.wfRemoteSet(${i}, '${field}', ${value})`)
+        : s.type === 'prompt' || s.type === 'workflow' ? '' : `<select aria-label="${s.type === 'skill' ? 'Skill' : 'Agent'}" onchange="TaskBoard.wfRemoteSet(${i}, 'ref', this.value)">${
         TaskBoard.refOptions(wf.available || [], s).map(([v, label]) => `<option value="${escapeAttr(v)}"${v === s.ref ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')
       }</select>`;
-      const placeholder = s.type === 'prompt' ? 'What Claude should do' : s.type === 'workflow' ? 'What the workflow should do' : 'Extra instructions (optional)';
+      const placeholder = TaskBoard.promptLabel(s);
       return `<li class="tb-wf-remote-row">
           <span class="tb-wf-dim">${i + 1}.</span>
           <input type="text" value="${escapeAttr(s.title)}" maxlength="40" placeholder="e.g. Push" aria-label="Stage name" oninput="TaskBoard.wfRemoteSet(${i}, 'title', this.value, true)">
@@ -1545,7 +1599,8 @@ const TaskBoard = {
     s[field] = value;
     if (field === 'type') {
       const first = wf.available.find(a => a.kind === value);
-      s.ref = value === 'prompt' || value === 'workflow' ? '' : (first ? first.name : '');
+      s.ref = TaskBoard.REF_TYPES.includes(value) ? (first ? first.name : '') : '';
+      TaskBoard.commandDefaults(s, wf);
     }
     if (!quiet) TaskBoard.renderRemote();
   },
@@ -1562,7 +1617,7 @@ const TaskBoard = {
 
   /** Whether two stage lists are the same workflow; box positions are ignored. Pure, for tests. */
   sameStages(a, b) {
-    const key = stages => JSON.stringify((stages || []).map(s => [s.id, s.title, s.type, s.ref, s.prompt, s.next, s.branches || []]));
+    const key = stages => JSON.stringify((stages || []).map(s => [s.id, s.title, s.type, s.ref, s.prompt, s.shell, s.onFail, s.next, s.branches || []]));
     return key(a) === key(b);
   },
 

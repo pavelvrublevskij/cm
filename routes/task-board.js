@@ -50,7 +50,8 @@ async function worktreeStatuses(data) {
 router.get('/', wrapRoute(async (req, res) => {
   const data = board.readBoard();
   const [branches, worktrees] = await Promise.all([projectBranches(data), worktreeStatuses(data)]);
-  res.json({ ...data, status: board.laneStatus(data), projectBranches: branches, worktreeStatus: worktrees, readyDelayMs: runner.readyDelayMs() });
+  const cards = data.cards.map(c => (fs.existsSync(runner.logFileOf(c.id)) ? { ...c, hasLog: true } : c));
+  res.json({ ...data, cards, status: board.laneStatus(data), projectBranches: branches, worktreeStatus: worktrees, readyDelayMs: runner.readyDelayMs() });
 }));
 
 /** GET /api/task-board/attention — { waiting: tickets that need the user, active: tickets in Ready or a stage, inProgress: tickets in a stage, done } */
@@ -90,6 +91,16 @@ router.post('/cards/:id/stop', wrapRoute((req, res) => {
 /** POST /api/task-board/cards/:id/resend — paste the stage message claude did not get again */
 router.post('/cards/:id/resend', wrapRoute((req, res) => {
   send(res, runner.resend(req.params.id));
+}));
+
+/** POST /api/task-board/cards/:id/rerun — run a failed command stage again from its first line */
+router.post('/cards/:id/rerun', wrapRoute((req, res) => {
+  send(res, runner.rerun(req.params.id));
+}));
+
+/** GET /api/task-board/cards/:id/log — { text }: the full output of the ticket's command stages */
+router.get('/cards/:id/log', wrapRoute((req, res) => {
+  send(res, runner.commandLog(req.params.id));
 }));
 
 /** POST /api/task-board/cards/:id/reveal — the ticket's session is being opened: list it like any running session */
@@ -136,6 +147,7 @@ router.delete('/cards/:id', wrapRoute(async (req, res) => {
   const result = board.deleteCard(req.params.id);
   if (result.error || result.notFound) return send(res, result);
   const { card } = result;
+  fs.rmSync(runner.logFileOf(card.id), { force: true });
   const warning = card.worktree ? await runner.removeWorktree(card) : '';
   res.json(warning ? { ok: true, warning, project: card.project, worktree: card.worktree } : { ok: true, warning });
 }));

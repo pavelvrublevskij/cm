@@ -7579,6 +7579,20 @@ body.git-split-dragging {
   align-items: flex-start;
   gap: 6px;
 }
+.tb-cmd-output {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tb-cmd-log {
+  max-height: 70vh;
+}
 .tb-card-run {
   margin-top: 4px;
   font-size: 11px;
