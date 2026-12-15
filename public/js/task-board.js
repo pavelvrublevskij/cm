@@ -1442,7 +1442,7 @@ const TaskBoard = {
   offerForceRemove({ warning, project, worktree }) {
     openModal({
       title: 'Worktree kept',
-      body: `<p>${escapeHtml(warning)}</p><p>Force remove discards its uncommitted changes; its branch is kept.</p>`,
+      body: `<p>${escapeHtml(warning)}</p><p>Force remove discards its uncommitted changes; its branch is deleted only if merged.</p>`,
       buttons: [{ label: 'Force remove', danger: true, busyLabel: 'Removing…', onClick: async () => {
         try {
           await api('/api/task-board/worktrees/force-remove', { method: 'POST', body: { project, worktree } });
@@ -1466,10 +1466,10 @@ const TaskBoard = {
     return card.gitBranch || (card.worktree ? 'worktree-' + card.worktree : '');
   },
 
-  /** A ticket with a worktree takes its worktree with it; its branch and session always stay. */
+  /** A ticket with a worktree takes its worktree with it, and its branch if merged; its session always stays. */
   deleteMessageHtml(card) {
     const worktree = card.worktree
-      ? ` Its worktree <code>.claude/worktrees/${escapeHtml(card.worktree)}</code> is removed; branch <code>${escapeHtml(TaskBoard.gitBranchOf(card))}</code> is kept.`
+      ? ` Its worktree <code>.claude/worktrees/${escapeHtml(card.worktree)}</code> is removed; branch <code>${escapeHtml(TaskBoard.gitBranchOf(card))}</code> is deleted if merged, otherwise kept.`
         + ' If the worktree has uncommitted changes, it is kept and you can force-remove it, which discards them.'
       : '';
     return `<p>The ticket is removed from the board.${worktree} Its session, if any, stays in the session history.</p>`;
