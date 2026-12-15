@@ -7666,6 +7666,22 @@ body.git-split-dragging {
   color: var(--accent);
   overflow-wrap: anywhere;
 }
+.tb-card-skip {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.tb-skip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.tb-skip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
 
 /* Task Board: Pipeline and Radar views */
 .tb-viz-ticket { cursor: pointer; }

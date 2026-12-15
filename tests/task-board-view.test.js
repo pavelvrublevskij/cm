@@ -2098,3 +2098,20 @@ test('the session banner names Finalize after the last stage on the path', () =>
   assert.match(TaskBoard.sessionInfoHtml(card, { index: 4, total: 5, last: true, title: 'QA note' }), /stage 5\/5: QA note → Finalize/);
   assert.ok(!TaskBoard.sessionInfoHtml(card, { index: 0, total: 5, last: false, title: 'Plan' }).includes('Finalize'));
 });
+
+test('a card names the stages it skips; the editor lists the lane stages to skip', () => {
+  const saved = TaskBoard.board;
+  TaskBoard.board = { cards: [], projects: { p: { stages: [{ id: 's-a', title: 'Read' }, { id: 's-b', title: 'Plan <x>' }] } } };
+  try {
+    const card = { id: 'k', title: 't', notes: '', project: 'p', column: 'todo', skip: ['s-b'] };
+    assert.match(TaskBoard.cardHtml(card, null, false), /tb-card-skip" title="Skips: Plan &lt;x&gt;">Skips 1 stage</);
+    assert.ok(!TaskBoard.cardHtml(Object.assign({}, card, { skip: [] }), null, false).includes('tb-card-skip'));
+    const field = TaskBoard.skipFieldHtml('p', ['s-b'], true);
+    assert.match(field, /value="s-a"> Read/);
+    assert.match(field, /value="s-b" checked> Plan &lt;x&gt;/);
+    assert.match(TaskBoard.skipFieldHtml('p', [], false), /value="s-a" disabled>/);
+    assert.strictEqual(TaskBoard.skipFieldHtml('none', [], true), '');
+  } finally {
+    TaskBoard.board = saved;
+  }
+});

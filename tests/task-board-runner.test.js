@@ -1896,3 +1896,37 @@ test('the hook script forwards the start of a submitted prompt', async () => {
   await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
   assert.strictEqual((await cardOf(card.id)).column, 'done', 'the forwarded prompt counted as the Finalize message');
 });
+
+test('a ticket starts at its first stage it does not skip and goes past the skipped ones', async () => {
+  const stages = await setStages(['Read', 'Plan', 'Build', 'Review']);
+  const card = await addTicket({ notes: 'x', skip: [stages[0].id, stages[2].id] });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  assert.strictEqual((await cardOf(card.id)).column, stages[1].id);
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await wait(250);
+  assert.match(pasted(spawned[0].entry)[0], /\[Task Board · stage 1\/2: Plan\]/);
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  await wait(250);
+  assert.strictEqual((await cardOf(card.id)).column, stages[3].id);
+  assert.match(pasted(spawned[0].entry)[1], /^\[Task Board · stage 2\/2: Review → Finalize]/);
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  assert.strictEqual((await cardOf(card.id)).column, 'finalize');
+});
+
+test('a waiting ticket left with no stage to run is closed, and the next ticket still starts', async () => {
+  runner._reset();
+  startDriver(200);
+  const stages = await setStages(['Plan', 'Build']);
+  const empty = await addTicket({ notes: 'a', skip: [stages[0].id] });
+  await request(app).post(`/api/task-board/cards/${empty.id}/move`).send({ column: 'ready' });
+  const res = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: [{ id: stages[0].id, title: 'Plan', type: 'prompt', prompt: 'Do Plan' }] });
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  const next = await addTicket({ notes: 'b' });
+  await request(app).post(`/api/task-board/cards/${next.id}/move`).send({ column: 'ready' });
+  await wait(600);
+  const c = await cardOf(empty.id);
+  assert.strictEqual(c.column, 'todo');
+  assert.ok(c.closed);
+  assert.match(c.run.message, /skips every stage/);
+  assert.strictEqual((await cardOf(next.id)).column, stages[0].id);
+});
