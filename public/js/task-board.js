@@ -850,9 +850,27 @@ const TaskBoard = {
         ${gitBranch ? `<div class="tb-card-git" title="Ticket branch${card.baseBranch ? ', branched from ' + escapeAttr(card.baseBranch) : ''}">&#5833; ${escapeHtml(gitBranch)}${card.baseBranch ? ' &larr; ' + escapeHtml(card.baseBranch) : ''}</div>` : ''}
         ${TaskBoard.worktreeHtml(card)}
         ${branch}
+        ${TaskBoard.skipHtml(card)}
         ${TaskBoard.unsentHtml(card) || TaskBoard.commandFailedHtml(card) || (message ? `<div class="tb-card-run">${escapeHtml(message)}</div>` : '')}
         ${TaskBoard.memoIconHtml(card)}
       </div>`;
+  },
+
+  /** The lane's stages this ticket skips, as a small tag naming them. */
+  skipHtml(card) {
+    const stages = ((TaskBoard.board.projects || {})[card.project] || {}).stages || [];
+    const names = stages.filter(s => (card.skip || []).includes(s.id)).map(s => s.title);
+    if (!names.length) return '';
+    return `<div class="tb-card-skip" title="${escapeAttr('Skips: ' + names.join(', '))}">Skips ${names.length} stage${names.length === 1 ? '' : 's'}</div>`;
+  },
+
+  /** Checkboxes for the stages of the project's lane the ticket skips; read-only outside ToDo. */
+  skipFieldHtml(project, skip, editable) {
+    const stages = ((TaskBoard.board.projects || {})[project] || {}).stages || [];
+    if (!stages.length) return '';
+    const dis = editable ? '' : ' disabled';
+    return formGroup('Skip stages', `<div class="tb-skip-list">${stages.map(s =>
+      `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${dis}> ${escapeHtml(s.title)}</label>`).join('')}</div>`);
   },
 
   /** A command stage failed and waits for the user: what failed, with Run again. */
@@ -1251,6 +1269,7 @@ const TaskBoard = {
     const body = question + projectField
       + formGroup('Title (optional)', `<input type="text" id="tb-title" value="${escapeAttr(card ? card.title : '')}"${ro}>`)
       + formGroup('Description / ticket number', `<textarea id="tb-notes" rows="8" placeholder="What Claude should do — this becomes your first message in the session"${ro}>${escapeHtml(card ? card.notes : '')}</textarea>`)
+      + `<div id="tb-skip">${TaskBoard.skipFieldHtml(card ? card.project : lane, card ? card.skip : [], editable)}</div>`
       + postLinks
       + (card && card.run && card.run.commandFailed && card.run.output
         ? formGroup('Command output', `<pre class="tb-cmd-output">${escapeHtml(card.run.output)}</pre>`) : '');
@@ -1279,6 +1298,16 @@ const TaskBoard = {
     if (editable) buttons.push({ label: card ? 'Save' : 'Add', primary: true, busyLabel: card ? 'Saving…' : 'Adding…', onClick: () => TaskBoard.save(card) });
     const title = !card ? 'New ticket' : !editable ? 'Ticket' : question ? 'Follow up ticket' : 'Edit ticket';
     openModal({ title, width: 560, body, buttons });
+    if (!card) {
+      // The stages to skip follow the project chosen.
+      setTimeout(() => {
+        const select = document.getElementById('tb-project');
+        if (!select) return;
+        const showSkip = () => { document.getElementById('tb-skip').innerHTML = TaskBoard.skipFieldHtml(select.value, [], true); };
+        select.addEventListener('change', showSkip);
+        showSkip();
+      }, 0);
+    }
     if (editable) {
       setTimeout(() => {
         const t = document.getElementById('tb-notes');
@@ -1292,7 +1321,8 @@ const TaskBoard = {
   async save(card) {
     const payload = {
       title: document.getElementById('tb-title').value,
-      notes: document.getElementById('tb-notes').value
+      notes: document.getElementById('tb-notes').value,
+      skip: [...document.querySelectorAll('#tb-skip input:checked')].map(i => i.value)
     };
     if (!card) payload.project = document.getElementById('tb-project').value;
     try {

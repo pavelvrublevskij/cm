@@ -297,3 +297,25 @@ test('to-dos stay on a ticket moved from Done back to ToDo', async () => {
   const res = await move(card.id, 'todo');
   assert.strictEqual(res.body.card.todos.length, 1);
 });
+
+test('a ticket keeps the lane stages it skips; unknown ids are dropped', async () => {
+  await request(app).put(`/api/task-board/lanes/${SLUG}`).send({});
+  const stages = (await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: [
+    { title: 'Plan', type: 'prompt', prompt: 'Plan' }, { title: 'Do', type: 'prompt', prompt: 'Do' }
+  ] })).body.stages;
+  const card = await addCard({ title: 'Task', project: SLUG, skip: [stages[0].id, 's-unknown00'] });
+  assert.deepStrictEqual(card.skip, [stages[0].id]);
+  const res = await request(app).put(`/api/task-board/cards/${card.id}`).send({ title: 'Task', skip: [stages[1].id] });
+  assert.deepStrictEqual(res.body.card.skip, [stages[1].id]);
+  const bad = await request(app).put(`/api/task-board/cards/${card.id}`).send({ title: 'Task', skip: 'x' });
+  assert.strictEqual(bad.status, 400);
+});
+
+test('a ticket that skips every stage cannot go to Ready', async () => {
+  await request(app).put(`/api/task-board/lanes/${SLUG}`).send({});
+  const stages = (await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: [{ title: 'Do', type: 'prompt', prompt: 'Do' }] })).body.stages;
+  const card = await addCard({ title: 'Task', project: SLUG, skip: [stages[0].id] });
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  assert.strictEqual(res.status, 400);
+  assert.match(res.body.error, /skips every stage/);
+});
