@@ -140,7 +140,7 @@ router.post('/cards/:id/remote', wrapRoute((req, res) => {
 
 /**
  * DELETE /api/task-board/cards/:id — only from ToDo, Done or waiting in Finalize; the card's session
- * stays in history. Deleting a ticket also removes its worktree (its branch stays):
+ * stays in history. Deleting a ticket also removes its worktree (and its branch if merged):
  * { ok, warning, project, worktree } when the worktree had to stay, so it can be force-removed.
  */
 router.delete('/cards/:id', wrapRoute(async (req, res) => {
@@ -152,7 +152,7 @@ router.delete('/cards/:id', wrapRoute(async (req, res) => {
   res.json(warning ? { ok: true, warning, project: card.project, worktree: card.worktree } : { ok: true, warning });
 }));
 
-/** POST /api/task-board/worktrees/force-remove — { project, worktree }: remove a kept worktree, discarding its changes; its branch stays */
+/** POST /api/task-board/worktrees/force-remove — { project, worktree }: remove a kept worktree, discarding its changes; its branch goes only if merged */
 router.post('/worktrees/force-remove', wrapRoute(async (req, res) => {
   send(res, await runner.forceRemoveWorktree(req.body || {}));
 }));

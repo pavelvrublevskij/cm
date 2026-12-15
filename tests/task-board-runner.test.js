@@ -985,10 +985,10 @@ test('finishing a worktree ticket: claude merges its base in and names the branc
   const del = await request(app).delete('/api/task-board/cards/' + card.id);
   assert.deepStrictEqual(del.body, { ok: true, warning: '' });
   assert.ok(!fs.existsSync(wtDir(card)));
-  assert.match(sh(['branch', '--list', 'feature/ticket-0'], GIT_ROOT), /feature\/ticket-0/, 'the branch stays');
+  assert.strictEqual(sh(['branch', '--list', 'feature/ticket-0'], GIT_ROOT), '', 'the merged branch goes');
 });
 
-test('a ticket deleted from ToDo loses its worktree; its branch stays', async () => {
+test('a ticket deleted from ToDo loses its worktree and its merged branch', async () => {
   makeRepo();
   await parallelLane(GIT_SLUG, ['Plan']);
   const [card] = await readyTickets(GIT_SLUG, 1);
@@ -1000,7 +1000,20 @@ test('a ticket deleted from ToDo loses its worktree; its branch stays', async ()
   const del = await request(app).delete('/api/task-board/cards/' + card.id);
   assert.deepStrictEqual(del.body, { ok: true, warning: '' });
   assert.ok(!fs.existsSync(wtDir(card)));
-  assert.match(sh(['branch', '--list', 'feature/back'], GIT_ROOT), /feature\/back/);
+  assert.strictEqual(sh(['branch', '--list', 'feature/back'], GIT_ROOT), '');
+});
+
+test('a deleted ticket whose branch was never merged keeps its branch', async () => {
+  makeRepo();
+  await parallelLane(GIT_SLUG, ['Plan']);
+  const [card] = await readyTickets(GIT_SLUG, 1);
+  await until(() => spawned.length === 1);
+  await toWaitingInFinalize(card, 0, 'feature/unmerged');
+
+  const del = await request(app).delete('/api/task-board/cards/' + card.id);
+  assert.deepStrictEqual(del.body, { ok: true, warning: '' });
+  assert.ok(!fs.existsSync(wtDir(card)));
+  assert.match(sh(['branch', '--list', 'feature/unmerged'], GIT_ROOT), /feature\/unmerged/);
 });
 
 test('a worktree with uncommitted changes is kept on delete and reported; the ticket still goes', async () => {
@@ -1023,7 +1036,7 @@ test('a worktree with uncommitted changes is kept on delete and reported; the ti
   assert.ok(!fs.existsSync(wtDir(card)));
   const again = await request(app).post('/api/task-board/worktrees/force-remove').send({ project: del.body.project, worktree: del.body.worktree });
   assert.strictEqual(again.body.error, 'No kept worktree with that name');
-  assert.match(sh(['branch', '--list', 'feature/dirty'], GIT_ROOT), /feature\/dirty/, 'the branch stays');
+  assert.match(sh(['branch', '--list', 'feature/dirty'], GIT_ROOT), /feature\/dirty/, 'the unmerged branch stays');
 });
 
 test('force-remove accepts only a ticket worktree name and a valid project', async () => {
@@ -1371,6 +1384,8 @@ test('subprojects (nested git repos) get their own worktree and branch; Merge la
   assert.deepStrictEqual(del.body, { ok: true, warning: '' });
   assert.ok(!fs.existsSync(wtDir(card)));
   assert.strictEqual(sh(['worktree', 'list', '--porcelain'], subA).split('\n').filter(l => l.startsWith('worktree ')).length, 1);
+  assert.strictEqual(sh(['branch', '--list', 'feature/sub-a'], subA), '', 'merged subproject branch goes');
+  assert.strictEqual(sh(['branch', '--list', wtBranch], subB), '', 'unchanged subproject branch goes');
 });
 
 test('Merge stops on a subproject folder that is not on its base, and lands nothing', async () => {
