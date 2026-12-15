@@ -348,6 +348,82 @@ test('a working subagent keeps the ticket running through Stop and idle notifica
   assert.strictEqual((await cardOf(card.id)).run.message, 'Claude is waiting for your input');
 });
 
+test('parseMarker reads a running line with what runs and the estimate', () => {
+  assert.deepStrictEqual({ ...runner.parseMarker('Started.\nCM-STAGE: running full test gate ~40m') }, { status: 'running', message: 'full test gate ~40m' });
+});
+
+test('every stage-like message asks for CM-STAGE: running when a job outlives the reply', () => {
+  const rule = 'If a job outlives your reply, end with "CM-STAGE: running <what> <estimate>"; never end a turn silently while work continues.';
+  const card = { title: 'T', baseBranch: 'main', worktree: 'cm-1' };
+  const stages = [{ title: 'Plan', type: 'prompt', prompt: 'x' }];
+  for (const msg of [runner.stageMessage(card, stages, 0), runner.finalizeMessage(card), runner.conflictMessage(card),
+    runner.remoteStageMessage(card, stages, 0),
+    runner.fixMessage(card, { title: 'Lint', prompt: 'npm run lint', shell: 'bash' }, { line: 'npm run lint', code: 1, tail: 'err' })]) assert.ok(msg.includes(rule), msg);
+});
+
+test('CM-STAGE: running keeps the stage running with its message until the final result advances it', async () => {
+  const stages = await setStages(['Plan', 'Build']);
+  const card = await addTicket({ notes: 'x' });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await hook(0, 'Stop', { lastAssistantMessage: 'Tests started.\nCM-STAGE: running full test gate ~40m' });
+  let c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.run.status, c.run.message, c.run.background], [stages[0].id, 'running', 'full test gate ~40m', true]);
+  await hook(0, 'Notification', { notificationType: 'idle_prompt', message: 'Claude is waiting for your input' });
+  c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.run.status, c.run.message], [stages[0].id, 'running', 'full test gate ~40m']);
+  await hook(0, 'Stop', { lastAssistantMessage: 'Tests pass.\nCM-STAGE: done' });
+  c = await cardOf(card.id);
+  assert.strictEqual(c.column, stages[1].id);
+  assert.ok(!c.run.background);
+  // The next stage's idle notification waits for the user again.
+  await hook(0, 'UserPromptSubmit', { prompt: pasted(spawned[0].entry).slice(-1)[0].slice(0, 300) });
+  await hook(0, 'Notification', { notificationType: 'idle_prompt', message: 'Claude is waiting for your input' });
+  assert.strictEqual((await cardOf(card.id)).run.status, 'needs_input');
+});
+
+test('after CM-STAGE: running, a turn ending without a result or a new prompt no longer keeps the ticket running', async () => {
+  await setStages(['Plan']);
+  const card = await addTicket({ notes: 'x' });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await hook(0, 'PostToolUse', { toolUseId: 'b1', toolName: 'Bash', background: true, taskLabel: 'Full test gate' });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: running full test gate ~40m' });
+  // A later SessionStart (/clear, compaction) keeps the running message and the tasks.
+  await hook(0, 'SessionStart', { sessionId: SID });
+  let c = await cardOf(card.id);
+  assert.deepStrictEqual([c.run.status, c.run.message, c.run.tasks.length], ['running', 'full test gate ~40m', 1]);
+  await hook(0, 'Stop', { lastAssistantMessage: 'Tests passed.' });
+  c = await cardOf(card.id);
+  assert.deepStrictEqual([c.run.status, c.run.message], ['needs_input', 'Claude stopped without reporting the stage result']);
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: running full test gate ~40m' });
+  await hook(0, 'UserPromptSubmit', { prompt: 'how long left?' });
+  c = await cardOf(card.id);
+  assert.deepStrictEqual([c.run.status, c.run.message, c.run.tasks.length], ['running', '', 1]);
+  await hook(0, 'Notification', { notificationType: 'idle_prompt', message: 'Claude is waiting for your input' });
+  assert.strictEqual((await cardOf(card.id)).run.status, 'needs_input');
+});
+
+test('background Bash tasks show on the card until the stage reports needs_input', async () => {
+  await setStages(['Plan']);
+  const card = await addTicket({ notes: 'x' });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await hook(0, 'PostToolUse', { toolUseId: 'b0', toolName: 'Bash', background: false, taskLabel: 'ls' });
+  await hook(0, 'PostToolUse', { toolUseId: 'b1', toolName: 'Bash', background: true, taskLabel: 'Full test gate' });
+  let c = await cardOf(card.id);
+  assert.deepStrictEqual(c.run.tasks.map(t => [t.id, t.label]), [['b1', 'Full test gate']]);
+  assert.ok(Date.parse(c.run.tasks[0].startedAt));
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: running full test gate ~40m' });
+  c = await cardOf(card.id);
+  assert.deepStrictEqual([c.run.message, c.run.tasks.length], ['full test gate ~40m', 1]);
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: needs_input 3 tests fail' });
+  c = await cardOf(card.id);
+  assert.deepStrictEqual([c.run.status, c.run.message, c.run.tasks], ['needs_input', '3 tests fail', undefined]);
+  await hook(0, 'Notification', { notificationType: 'idle_prompt', message: 'Claude is waiting for your input' });
+  assert.strictEqual((await cardOf(card.id)).run.message, 'Claude is waiting for your input');
+});
+
 test('subagents: one of two stopping keeps running; a stage result advances and forgets them', async () => {
   const stages = await setStages(['Plan', 'Build']);
   const card = await addTicket({ notes: 'x' });
@@ -1901,6 +1977,25 @@ test('the hook script forwards the start of a submitted prompt', async () => {
   }
   await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
   assert.strictEqual((await cardOf(card.id)).column, 'done', 'the forwarded prompt counted as the Finalize message');
+});
+
+test('the hook script forwards a background Bash command and its description', async () => {
+  await setStages(['Plan']);
+  const card = await addTicket({ notes: 'x' });
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(r => server.once('listening', r));
+  try {
+    const env = Object.assign({}, process.env, spawned[0].opts.env, { CM_BOARD_URL: `http://127.0.0.1:${server.address().port}` });
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'board-hook.js')], { env });
+    child.stdin.end(JSON.stringify({ hook_event_name: 'PostToolUse', session_id: SID, tool_name: 'Bash', tool_use_id: 'b1',
+      tool_input: { command: 'npm test', description: 'Full test gate', run_in_background: true } }));
+    assert.strictEqual(await new Promise(r => child.on('exit', r)), 0);
+  } finally {
+    server.close();
+  }
+  assert.deepStrictEqual((await cardOf(card.id)).run.tasks.map(t => [t.id, t.label]), [['b1', 'Full test gate']]);
 });
 
 test('a ticket starts at its first stage it does not skip and goes past the skipped ones', async () => {

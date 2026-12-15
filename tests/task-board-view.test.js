@@ -460,6 +460,19 @@ test('a ticket in the workflow shows its run status, and why it waits', () => {
   assert.match(TaskBoard.badgeHtml(Object.assign({}, card, { run: { status: 'running' } })), /tb-badge--running" title="">running/);
 });
 
+test('background tasks of a running stage show with a spinner and the time elapsed', () => {
+  const startedAt = new Date(Date.now() - 65 * 60000).toISOString();
+  const card = { id: 'r', title: 'T', notes: '', project: 'p', column: 's-b',
+    run: { status: 'running', message: 'full test gate ~40m', tasks: [{ id: 'b1', label: 'Full <test> gate', startedAt }] } };
+  const html = TaskBoard.cardHtml(card, null, false);
+  assert.match(html, /tb-card-run">full test gate ~40m</);
+  assert.match(html, /<div class="tb-card-task" title="Full &lt;test&gt; gate"><span class="spinner"><\/span><span class="tb-card-task-label">Full &lt;test&gt; gate<\/span><span class="tb-card-task-time">1h 5m<\/span>/);
+  assert.match(TaskBoard.cardHtml(card, null, true), /tb-line-tasks spinner" title="Full &lt;test&gt; gate · 1h 5m"/);
+  assert.ok(!TaskBoard.cardHtml(Object.assign({}, card, { run: Object.assign({}, card.run, { status: 'needs_input' }) }), null, false).includes('tb-card-task'));
+  assert.strictEqual(TaskBoard.elapsed(new Date().toISOString()), '<1m');
+  assert.strictEqual(TaskBoard.elapsed(new Date(Date.now() - 12 * 60000).toISOString()), '12m');
+});
+
 test('no run badge outside the workflow; a closed ticket says why on hover', () => {
   assert.ok(!TaskBoard.inWorkflow({ column: 'done' }));
   assert.strictEqual(TaskBoard.badgeHtml({ column: 'done', run: { status: 'done' } }), '');

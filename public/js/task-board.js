@@ -712,6 +712,7 @@ const TaskBoard = {
         ondragstart="TaskBoard.onDragStart(event)" ondragend="TaskBoard.onDragEnd(event)" onclick="TaskBoard.openCard('${escapeAttr(card.id)}')">
         <span class="tb-line-text">${TaskBoard.kindIconHtml(card)}${escapeHtml(heading)}</span>
         ${TaskBoard.badgeHtml(card)}
+        ${TaskBoard.tasksHtml(card, true)}
         ${dots}
         ${TaskBoard.memoIconHtml(card)}
         ${TaskBoard.deleteIconHtml(card)}
@@ -852,6 +853,7 @@ const TaskBoard = {
         ${branch}
         ${TaskBoard.skipHtml(card)}
         ${TaskBoard.unsentHtml(card) || TaskBoard.commandFailedHtml(card) || (message ? `<div class="tb-card-run">${escapeHtml(message)}</div>` : '')}
+        ${TaskBoard.tasksHtml(card)}
         ${TaskBoard.memoIconHtml(card)}
       </div>`;
   },
@@ -871,6 +873,23 @@ const TaskBoard = {
     const dis = editable ? '' : ' disabled';
     return formGroup('Skip stages', `<div class="tb-skip-list">${stages.map(s =>
       `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${dis}> ${escapeHtml(s.title)}</label>`).join('')}</div>`);
+  },
+
+  /** Time since an ISO date: "<1m", "12m" or "1h 5m". */
+  elapsed(since) {
+    const m = Math.floor((Date.now() - new Date(since).getTime()) / 60000);
+    if (!(m >= 1)) return '<1m';
+    return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+  },
+
+  /** Background tasks claude started in the running stage, with a spinner and the time elapsed; compact: one spinner, tasks in its tooltip. */
+  tasksHtml(card, compact) {
+    const tasks = card.run && card.run.status === 'running' && TaskBoard.inWorkflow(card) ? card.run.tasks || [] : [];
+    if (!tasks.length) return '';
+    const text = t => `${t.label} · ${TaskBoard.elapsed(t.startedAt)}`;
+    if (compact) return `<span class="tb-line-tasks spinner" title="${escapeAttr(tasks.map(text).join('\n'))}"></span>`;
+    return `<div class="tb-card-tasks">${tasks.map(t =>
+      `<div class="tb-card-task" title="${escapeAttr(t.label)}"><span class="spinner"></span><span class="tb-card-task-label">${escapeHtml(t.label)}</span><span class="tb-card-task-time">${TaskBoard.elapsed(t.startedAt)}</span></div>`).join('')}</div>`;
   },
 
   /** A command stage failed and waits for the user: what failed, with Run again. */
