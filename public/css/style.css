@@ -7612,6 +7612,37 @@ body.git-split-dragging {
   line-clamp: 2;
   overflow: hidden;
 }
+.tb-card-tasks {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.tb-card-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tb-card-task .spinner,
+.tb-line-tasks.spinner {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-width: 1.5px;
+}
+.tb-card-task-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-card-task-time {
+  flex-shrink: 0;
+}
 .tb-card-git {
   margin-top: 4px;
   font-family: var(--font-mono);
