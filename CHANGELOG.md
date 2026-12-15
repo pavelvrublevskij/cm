@@ -1,3 +1,25 @@
+## v2.1.0
+
+### Features
+
+- **Command stages** — a workflow stage can run shell commands itself (bash, sh, PowerShell or cmd); on failure it stops or lets Claude fix it, and the output is kept in a log.
+- **Remote stages in new sessions** — remote stages run in new sessions, one for all stages or one per stage.
+- **General rule per project** — each lane has its own general rule sent with every stage, instead of the fixed "never push".
+- **Restart from Finalize** — a ticket waiting in Finalize can be dragged back to ToDo (opens it to update) or Ready to run the workflow again.
+- **Keep PC awake** — a session's ⋮ menu and a CM Settings switch for Task Board sessions keep the PC from sleeping or hibernating while Claude works.
+- **Ticket to-dos on every stage** — to-dos show on all stages, read-only outside Finalize and Done.
+- **Pipeline view** — stations share the board width; tickets show their heading and description.
+
+### Fixes
+
+- **Chat message box on top** — in Session Details the Chat box sits above the newest messages, as in the ticket preview; the scroll-up button shows a dot when new messages arrive while you're scrolled down.
+- **Resume sessions of removed worktrees** — resuming a session whose worktree was deleted (browser or OS terminal) starts Claude in its project instead of failing.
+- **Dialog buttons click once** — a dialog button shows a spinner and locks the dialog while its action runs.
+- **Faster usage date filter** — the project usage date filter uses an in-memory index.
+- **Pasted text tags** — pasted_content tags no longer show in session titles, and a stage message sent with them counts as submitted.
+- **Session pill tooltip** — quotes in a session name no longer break its tooltip.
+- **Command log path check** — a command stage log name uses only the ticket id (CodeQL path-injection fix).
+
 ## v2.0.0
 
 ### Features
@@ -8,9 +30,8 @@
 - **Finalize** — before Done every ticket runs the project's tests; a worktree ticket first commits, merges in the latest of your branch and names its branch after the project's rules, then waits for you to Merge (merge commit, no squash) or run the remote stages.
 - **Tickets run by themselves** — moving a ticket to Ready starts a background Claude session that works through the stages; click it to open the live terminal, it waits for you when it needs input. A sidebar count and toasts tell you when tickets need your input and when all are done.
 - **Parallel lanes** — a project with Parallel checked runs up to 3 tickets at once (CM Settings); in a git project every ticket gets its own worktree and branch from your current branch. Move it back to ToDo to fix it on the same branch; deleting it removes the worktree; the branch is kept.
-- **Remote stages** — optional stages after Finalize (push, merge requests, docs, notifications) that you start on a waiting ticket; then it goes to Done. They run in new sessions, one for all stages or one per stage. Replaces Create PR.
+- **Remote stages** — optional stages after Finalize (push, merge requests, docs, notifications) that you start on a waiting ticket; then it goes to Done. Replaces Create PR.
 - **Follow up a ticket** — dragging a ticket from Done back to ToDo opens it with its notes, asking what should change or be followed up.
-- **Restart from Finalize** — a ticket waiting in Finalize can be dragged back to ToDo (opens it to update) or Ready to run the workflow again.
 - **Worktree changes in view** — worktree tickets, sessions and their active-bar pills show uncommitted files and commits not yet merged into the base branch; click to open the worktree's git panel.
 - **New session from the board** — each lane has a New Session menu next to Workflow to start a plain chat session in that project.
 - **Project branch on the board** — each lane shows the project's current git branch, where worktree tickets merge at Finalize.
@@ -27,15 +48,11 @@
 - **Close icon on every dialog** — a × in the dialog's title bar closes it, like Cancel.
 - **Chat next to the terminal** — the session's conversation moved to the right pane as a Chat (beta) tab next to Terminal; Terminal opens by default.
 
-- **Keep PC awake** — a session's ⋮ menu and a CM Settings switch for Task Board sessions keep the PC from sleeping or hibernating while Claude works.
-
 ### Fixes
 
-- **Chat message box on top** — in Session Details the Chat box sits above the newest messages, as in the ticket preview; the scroll-up button shows a dot when new messages arrive while you're scrolled down.
 - **Security hardening** — API rate limiting, stricter name and path checks, and safer terminal launch; CodeQL now runs in CI and with `npm run codeql`.
 - **Projects sidebar refreshes itself** — new and changed projects show up within 15 seconds, no page reload needed.
 - **Sessions of removed worktrees stay with their project** — after a ticket's worktree is deleted, its sessions show in the project's Sessions list, and the worktree no longer shows as a project.
-- **Resume sessions of removed worktrees** — resuming a session whose worktree was deleted (browser or OS terminal) starts Claude in its project instead of failing.
 - **New session starts in the project, not a worktree** — New session from a worktree's group (bar, sidebar or project page) starts in the project it was made from.
 - **Worktree usage counts for its project** — Token Usage counts Claude worktree sessions under the project they were made from, also after the worktree is removed.
 - **Terminal Skills filter** — Up/Down move through the matches and Enter types the highlighted one.
