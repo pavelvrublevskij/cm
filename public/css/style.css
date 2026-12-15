@@ -7014,6 +7014,14 @@ body.git-split-dragging {
 .tb-preview--head .tb-preview-head {
   margin-bottom: 0;
 }
+.tb-preview-pin {
+  float: right;
+  margin-left: 8px;
+  color: var(--text-muted);
+}
+.tb-preview-pin.is-pinned {
+  color: var(--accent);
+}
 .tb-preview-title {
   font-weight: 600;
   overflow-wrap: anywhere;

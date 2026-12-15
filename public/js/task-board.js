@@ -215,6 +215,7 @@ const TaskBoard = {
   checkPreview() {
     const p = TaskBoard._preview, at = TaskBoard._pointer;
     if (!p.id) return;
+    if (p.pinned) { TaskBoard.checkPinned(p); return; }
     const under = at && document.elementFromPoint(at.x, at.y);
     const card = under && under.closest(TaskBoard.CARD_SEL);
     if ((card && card.dataset.id === p.id) || (p.el && p.el.contains(under))) {
@@ -229,6 +230,31 @@ const TaskBoard = {
     }
     if (p.el && p.el.contains(document.activeElement)) return; // a message is being typed
     TaskBoard.hidePreview();
+  },
+
+  /** A pinned preview stays until unpinned: it closes only when its ticket is gone, and turns full when the ticket gets a session. */
+  checkPinned(p) {
+    const now = TaskBoard.findCard(p.id);
+    if (!now) { TaskBoard.hidePreview(); return; }
+    if (!p.headOnly || !now.sessionId) return;
+    const pos = { left: p.el.style.left, top: p.el.style.top };
+    TaskBoard.hidePreview();
+    TaskBoard._preview = { id: now.id, pinned: true, pos };
+    TaskBoard.showPreview(now);
+  },
+
+  /** The pin keeps the open preview while the user looks elsewhere; unpinning lets it close as usual. */
+  togglePin() {
+    const p = TaskBoard._preview;
+    if (!p.el) return;
+    p.pinned = !p.pinned;
+    const pin = p.el.querySelector('.tb-preview-pin');
+    if (pin) {
+      pin.classList.toggle('is-pinned', p.pinned);
+      pin.setAttribute('aria-pressed', String(p.pinned));
+      pin.title = p.pinned ? 'Unpin preview' : 'Pin preview';
+    }
+    if (!p.pinned) TaskBoard.checkPreview();
   },
 
   onCardOut(e) {
@@ -252,6 +278,7 @@ const TaskBoard = {
   leavePreview() {
     const p = TaskBoard._preview;
     if (!p.el) { TaskBoard.hidePreview(); return; }
+    if (p.pinned) return;
     if (p.el.contains(document.activeElement)) return; // a message is being typed
     clearTimeout(p.hide);
     p.hide = setTimeout(() => TaskBoard.previewGraceEnd(), TaskBoard.PREVIEW_HIDE_MS);
@@ -290,22 +317,25 @@ const TaskBoard = {
 
   async showPreview(card) {
     const p = TaskBoard._preview;
-    const anchor = TaskBoard.previewAnchor(card.id, p.anchor);
-    if (!anchor) { TaskBoard.hidePreview(); return; }
+    const anchor = p.pos ? null : TaskBoard.previewAnchor(card.id, p.anchor);
+    if (!anchor && !p.pos) { TaskBoard.hidePreview(); return; }
     const el = document.createElement('div');
     el.className = 'tb-preview';
+    el.onclick = e => { if (e.target.closest('.tb-preview-pin')) TaskBoard.togglePin(); };
+    // A focused pin would count as typing in the preview and keep it open once unpinned.
+    el.onmousedown = e => { if (e.target.closest('.tb-preview-pin')) e.preventDefault(); };
     el.onmouseenter = () => clearTimeout(p.hide);
     el.onmouseleave = () => TaskBoard.leavePreview();
     el.onmousemove = TaskBoard.onPointerMove;
     document.body.appendChild(el);
     p.timer = null;
     p.el = el;
-    const head = TaskBoard.previewHeadHtml(card);
+    const head = TaskBoard.previewHeadHtml(card, p.pinned);
     if (!card.sessionId) {
       p.headOnly = true;
       el.className += ' tb-preview--head';
       el.innerHTML = `<div class="tb-preview-top">${head}</div>`;
-      TaskBoard.placePreview(el, anchor.getBoundingClientRect());
+      TaskBoard.positionPreview(p, el, anchor);
       return;
     }
     el.innerHTML = `<div class="tb-preview-top">${head}${TaskBoard.previewInputHtml()}</div><div class="tb-preview-list"></div>`;
@@ -314,7 +344,7 @@ const TaskBoard = {
     text.onkeydown = e => TaskBoard.onPreviewKeyDown(p, e);
     text.onblur = () => TaskBoard.checkPreview();
     showLoading(p.list, 'Loading conversation...');
-    TaskBoard.placePreview(el, anchor.getBoundingClientRect());
+    TaskBoard.positionPreview(p, el, anchor);
     el.onscroll = () => {
       if (!p.loading && p.hasMore && el.scrollTop + el.clientHeight >= el.scrollHeight - 300) TaskBoard.loadPreviewPage(p);
     };
@@ -326,12 +356,18 @@ const TaskBoard = {
     await TaskBoard.loadPreviewPage(p);
   },
 
-  /** The preview's top: the ticket's heading and its git branch. */
-  previewHeadHtml(card) {
+  /** The preview's top: the ticket's heading and its git branch, with the pin button. */
+  previewHeadHtml(card, pinned) {
     const heading = card.title || (card.notes || '').trim().split('\n')[0];
     const gitBranch = TaskBoard.gitBranchOf(card);
-    return `<div class="tb-preview-head"><div class="tb-preview-title">${TaskBoard.kindIconHtml(card)}${escapeHtml(heading)}</div>${
+    return `<div class="tb-preview-head">${TaskBoard.previewPinHtml(pinned)}<div class="tb-preview-title">${TaskBoard.kindIconHtml(card)}${escapeHtml(heading)}</div>${
       gitBranch ? `<div class="tb-preview-branch">Branch: ${escapeHtml(gitBranch)}</div>` : ''}</div>`;
+  },
+
+  previewPinHtml(pinned) {
+    const label = pinned ? 'Unpin preview' : 'Pin preview';
+    return `<button class="icon-btn tb-preview-pin${pinned ? ' is-pinned' : ''}" title="${label}" aria-label="Pin preview" aria-pressed="${pinned ? 'true' : 'false'}">` +
+      '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="m11.29 8.71 2.65-2.65a.75.75 0 0 0 0-1.06L11 2.06a.75.75 0 0 0-1.06 0L7.29 4.71 4.53 5.4a.75.75 0 0 0-.35 1.26l2.06 2.06-3.97 3.97a.75.75 0 1 0 1.06 1.06l3.97-3.97 2.06 2.06a.75.75 0 0 0 1.26-.35Z"/></svg></button>';
   },
 
   /** The preview's message box: sends to the ticket's session as it runs, hidden or not. */
@@ -387,6 +423,17 @@ const TaskBoard = {
     }
     p.sending = false;
     TaskBoard.loadPreviewInput(p);
+  },
+
+  /** A pinned preview that is redrawn keeps its place, kept inside the window; any other goes beside its ticket. */
+  positionPreview(p, el, anchor) {
+    if (p.pos) {
+      const gap = 8;
+      el.style.left = Math.max(gap, Math.min(parseFloat(p.pos.left), window.innerWidth - el.offsetWidth - gap)) + 'px';
+      el.style.top = Math.max(gap, Math.min(parseFloat(p.pos.top), window.innerHeight - el.offsetHeight - gap)) + 'px';
+      return;
+    }
+    TaskBoard.placePreview(el, anchor.getBoundingClientRect());
   },
 
   /** Beside the card: on its right when it fits, else on its left; kept inside the window. */
@@ -586,7 +633,7 @@ const TaskBoard = {
   setView(id) {
     document.querySelectorAll('.action-menu-panel.open').forEach(p => p.classList.remove('open'));
     try { localStorage.setItem(TaskBoard.VIEW_KEY, id); } catch (_) {}
-    TaskBoard.hidePreview();
+    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
     TaskBoard.render();
   },
 
@@ -1832,7 +1879,7 @@ const TaskBoard = {
   },
 
   onDragStart(e) {
-    TaskBoard.hidePreview();
+    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
     const el = e.target.closest(TaskBoard.CARD_SEL);
     TaskBoard._drag = el ? TaskBoard.findCard(el.dataset.id) : null;
     if (!TaskBoard._drag) return;
