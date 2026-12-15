@@ -816,7 +816,7 @@ test('a ticket with a worktree shows its branch on the card, in the hover previe
   const card = { id: 'g', title: 'Fix login', notes: '', project: 'p', column: 'done', worktree: 'cm-ab12', gitBranch: 'worktree-cm-ab12' };
   assert.match(TaskBoard.cardHtml(card, null, false), /class="tb-card-git" title="Ticket branch">&#5833; worktree-cm-ab12</);
   assert.ok(!/data-id="g" title=/.test(TaskBoard.cardHtml(card, null, true)), 'no card tooltip in compact mode');
-  assert.strictEqual(TaskBoard.previewHeadHtml(card), '<div class="tb-preview-head"><div class="tb-preview-title">Fix login</div><div class="tb-preview-branch">Branch: worktree-cm-ab12</div></div>');
+  assert.strictEqual(TaskBoard.previewHeadHtml(card), '<div class="tb-preview-head"><button class="icon-btn tb-preview-pin" title="Pin preview" aria-label="Pin preview" aria-pressed="false"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="m11.29 8.71 2.65-2.65a.75.75 0 0 0 0-1.06L11 2.06a.75.75 0 0 0-1.06 0L7.29 4.71 4.53 5.4a.75.75 0 0 0-.35 1.26l2.06 2.06-3.97 3.97a.75.75 0 1 0 1.06 1.06l3.97-3.97 2.06 2.06a.75.75 0 0 0 1.26-.35Z"/></svg></button><div class="tb-preview-title">Fix login</div><div class="tb-preview-branch">Branch: worktree-cm-ab12</div></div>');
   assert.match(TaskBoard.sessionInfoHtml(card, null), /on branch <code>worktree-cm-ab12<\/code>/);
   assert.strictEqual(TaskBoard.gitBranchOf({ worktree: 'cm-old' }), 'worktree-cm-old', 'tickets from before gitBranch was stored');
   assert.ok(!TaskBoard.cardHtml({ id: 'n', title: 'x', notes: '', column: 'todo' }, null, false).includes('tb-card-git'));
@@ -1142,12 +1142,13 @@ function previewEnv({ cards, api }) {
         const note = { textContent: '' };
         const list = fakeList();
         const input = { querySelector: s => (s === 'textarea' ? text : note) };
+        const pin = { attrs: {}, classes: new Set(), title: '', classList: { toggle(c, on) { if (on) pin.classes.add(c); else pin.classes.delete(c); } }, setAttribute(k, v) { pin.attrs[k] = v; } };
         return {
           style: {}, offsetWidth: 520, offsetHeight: 480, scrollTop: 0, clientHeight: 480, scrollHeight: 2000,
-          list, text, note,
+          list, text, note, pin,
           contains: () => false,
           remove() { this.removed = true; },
-          querySelector: s => (s === '.tb-preview-list' ? list : s === '.tb-preview-input textarea' ? text : s === '.tb-preview-input' ? input : null)
+          querySelector: s => (s === '.tb-preview-list' ? list : s === '.tb-preview-input textarea' ? text : s === '.tb-preview-input' ? input : s === '.tb-preview-pin' ? pin : null)
         };
       },
       body: { appendChild: el => appended.push(el) }
@@ -1213,7 +1214,7 @@ test('a ticket without a session shows a header-only preview and loads nothing',
   await timers[0].fn();
   const el = appended[0];
   assert.strictEqual(el.className, 'tb-preview tb-preview--head');
-  assert.strictEqual(el.innerHTML, '<div class="tb-preview-top"><div class="tb-preview-head"><div class="tb-preview-title">Plan &lt;x&gt;</div><div class="tb-preview-branch">Branch: worktree-cm-1</div></div></div>');
+  assert.strictEqual(el.innerHTML, '<div class="tb-preview-top"><div class="tb-preview-head"><button class="icon-btn tb-preview-pin" title="Pin preview" aria-label="Pin preview" aria-pressed="false"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="m11.29 8.71 2.65-2.65a.75.75 0 0 0 0-1.06L11 2.06a.75.75 0 0 0-1.06 0L7.29 4.71 4.53 5.4a.75.75 0 0 0-.35 1.26l2.06 2.06-3.97 3.97a.75.75 0 1 0 1.06 1.06l3.97-3.97 2.06 2.06a.75.75 0 0 0 1.26-.35Z"/></svg></button><div class="tb-preview-title">Plan &lt;x&gt;</div><div class="tb-preview-branch">Branch: worktree-cm-1</div></div></div>');
   assert.strictEqual(el.style.left, '258px');
   assert.deepStrictEqual(calls, []);
 });
@@ -1292,7 +1293,7 @@ test('a ticket with a session shows the header above the message box', async () 
   });
   TaskBoard.hoverCard('a');
   await timers[0].fn();
-  assert.match(appended[0].innerHTML, /^<div class="tb-preview-top"><div class="tb-preview-head"><div class="tb-preview-title">First line<\/div><\/div><div class="tb-preview-input">/);
+  assert.match(appended[0].innerHTML, /^<div class="tb-preview-top"><div class="tb-preview-head"><button class="icon-btn tb-preview-pin"[^]*?<\/button><div class="tb-preview-title">First line<\/div><\/div><div class="tb-preview-input">/);
   assert.ok(!appended[0].innerHTML.includes('tb-preview-branch'));
   assert.strictEqual(appended[0].className, 'tb-preview');
 });
@@ -1397,6 +1398,120 @@ test('opening or dragging a ticket closes its preview', () => {
   TaskBoard.openEditor = openEditor;
   assert.ok(timers[1].cleared);
   assert.strictEqual(TaskBoard._preview.id, null);
+});
+
+test('a pinned preview stays after leaving, re-renders, other cards, dragging and view switches; unpinning closes it as usual', async () => {
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1' }, { id: 'b', project: 'p', sessionId: 's2' }],
+    api: async () => ({ total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.onPointerMove({ clientX: 1, clientY: 2 });
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  const el = appended[0];
+  el.onclick({ target: { closest: s => (s === '.tb-preview-pin' ? {} : null) } });
+  assert.strictEqual(TaskBoard._preview.pinned, true);
+  assert.ok(el.pin.classes.has('is-pinned'));
+  assert.strictEqual(el.pin.attrs['aria-pressed'], 'true');
+  assert.strictEqual(el.pin.title, 'Unpin preview');
+  const before = timers.length;
+  TaskBoard.leavePreview();
+  el.onmouseleave();
+  assert.strictEqual(timers.length, before, 'no close timer while pinned');
+  TaskBoard.checkPreview();
+  TaskBoard.hoverCard('b');
+  TaskBoard.onDragStart({ target: { closest: () => null } });
+  const render = TaskBoard.render;
+  TaskBoard.render = () => {};
+  context.localStorage = { setItem() {} };
+  context.document.querySelectorAll = () => [];
+  TaskBoard.setView('radar');
+  TaskBoard.render = render;
+  assert.strictEqual(TaskBoard._preview.id, 'a');
+  assert.ok(!el.removed);
+  el.onclick({ target: { closest: () => null } });
+  assert.strictEqual(TaskBoard._preview.pinned, true, 'a click elsewhere in the preview keeps the pin');
+  TaskBoard.togglePin();
+  assert.strictEqual(el.pin.attrs['aria-pressed'], 'false');
+  assert.ok(el.removed, 'unpinned with the pointer outside: closed');
+  assert.strictEqual(TaskBoard._preview.id, null);
+});
+
+test('unpinning while the pointer is in the preview keeps it until the pointer leaves', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'a', project: 'p', sessionId: 's1' }], api: async () => ({ total: 0, messages: [] }) });
+  const under = { closest: () => null };
+  context.document.elementFromPoint = () => under;
+  TaskBoard.onPointerMove({ clientX: 1, clientY: 2 });
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  appended[0].contains = n => n === under;
+  TaskBoard.togglePin();
+  TaskBoard.togglePin();
+  assert.ok(!appended[0].removed);
+  appended[0].onmouseleave();
+  assert.strictEqual(timers[timers.length - 1].ms, 600);
+});
+
+test('a pinned preview closes when its ticket is opened or deleted', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'a', project: 'p', sessionId: 's1', column: 'todo' }], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  TaskBoard.togglePin();
+  const openEditor = TaskBoard.openEditor;
+  TaskBoard.openEditor = () => {};
+  TaskBoard.openCard('a');
+  TaskBoard.openEditor = openEditor;
+  assert.ok(appended[0].removed);
+  TaskBoard.hoverCard('a');
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.board.cards = [];
+  TaskBoard.checkPreview();
+  assert.ok(appended[1].removed);
+  assert.strictEqual(TaskBoard._preview.id, null);
+});
+
+test('a pinned header-only preview turns full in place and stays pinned when its ticket gets a session', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'b', project: 'p', title: 'T', notes: '' }], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  context.document.querySelector = () => null;
+  TaskBoard.hoverCard('b', { isConnected: true, getBoundingClientRect: () => ({ top: 300, left: 600, right: 700 }) });
+  await timers[0].fn();
+  TaskBoard.togglePin();
+  TaskBoard.board.cards[0].sessionId = 's9';
+  TaskBoard.checkPreview();
+  assert.ok(appended[0].removed);
+  assert.strictEqual(appended[1].className, 'tb-preview');
+  assert.deepStrictEqual([appended[1].style.left, appended[1].style.top], ['708px', '300px']);
+  assert.strictEqual(TaskBoard._preview.pinned, true);
+  assert.match(appended[1].innerHTML, /tb-preview-pin is-pinned" title="Unpin preview" aria-label="Pin preview" aria-pressed="true"/);
+  TaskBoard.hidePreview();
+});
+
+test('a pinned header-only preview near the window bottom stays inside the window once it turns full', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'b', project: 'p', title: 'T', notes: '' }], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('b');
+  await timers[0].fn();
+  appended[0].style.top = '840px';
+  TaskBoard.togglePin();
+  TaskBoard.board.cards[0].sessionId = 's9';
+  TaskBoard.checkPreview();
+  assert.strictEqual(appended[1].style.top, '412px', '900 - 480 - 8');
+  assert.strictEqual(appended[1].style.left, '258px');
+  TaskBoard.hidePreview();
+});
+
+test('pressing the pin does not focus it, so an unpinned preview still closes on leave', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'a', project: 'p', sessionId: 's1' }], api: async () => ({ total: 0, messages: [] }) });
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  let prevented = 0;
+  appended[0].onmousedown({ target: { closest: s => (s === '.tb-preview-pin' ? {} : null) }, preventDefault: () => { prevented++; } });
+  appended[0].onmousedown({ target: { closest: () => null }, preventDefault: () => { prevented++; } });
+  assert.strictEqual(prevented, 1, 'only the pin keeps focus where it was');
 });
 
 test('scrolling a preview near its end loads the older messages below, with a loader meanwhile', async () => {

@@ -280,6 +280,12 @@ test('Stop with CM-STAGE: done moves to the next stage and sends it', async () =
   assert.match(pasted(spawned[0].entry)[1], /^\[Task Board · stage 2\/2: Build → Finalize]/);
 });
 
+test('logFileOf keeps a command log inside the logs folder', () => {
+  const dir = path.dirname(runner.logFileOf('abc'));
+  assert.strictEqual(path.dirname(runner.logFileOf('../../evil')), dir);
+  assert.strictEqual(path.basename(runner.logFileOf('../../evil')), 'evil.log');
+});
+
 test('parseType reads the last known CM-TYPE line', () => {
   assert.strictEqual(runner.parseType('x\nCM-TYPE: Bug\nCM-STAGE: done'), 'bug');
   assert.strictEqual(runner.parseType('**CM-TYPE: question**'), 'question');
