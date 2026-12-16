@@ -172,7 +172,7 @@ const ActiveSessionsBar = {
         const archiveIcon = s.archived ? `<span class="asb-archive-icon" title="Session is archived">${ActiveSessionsBar._archiveIconSvg}</span>` : '';
         const roTitle = s.kind === 'readonly' ? ' (read-only)' : '';
         const instanceAttr = s.instanceId ? ` data-asb-instance="${escapeHtml(s.instanceId)}"` : '';
-        return `<div class="asb-pill${isCurrent ? ' asb-pill--current' : ''}${warn ? ' asb-pill--branch-warn' : ''}${s.color ? ' asb-pill--colored' : ''}" style="${ActiveSessionsBar._colorStyle(s)}" data-asb-session="${escapeHtml(s.sessionId)}" data-asb-slug="${escapeHtml(s.slug)}" data-asb-kind="${escapeHtml(s.kind)}"${instanceAttr} title="${escapeHtml(s.title || s.sessionId)}${roTitle}">
+        return `<div class="asb-pill${isCurrent ? ' asb-pill--current' : ''}${warn ? ' asb-pill--branch-warn' : ''}${s.color ? ' asb-pill--colored' : ''}" style="${ActiveSessionsBar._colorStyle(s)}" data-asb-session="${escapeHtml(s.sessionId)}" data-asb-slug="${escapeHtml(s.slug)}" data-asb-kind="${escapeHtml(s.kind)}"${instanceAttr} title="${escapeAttr(s.title || s.sessionId)}${roTitle}">
           <span class="session-active-dot session-active-dot--${s.kind}"></span>
           ${warnIcon}${archiveIcon}${ActiveSessionsBar._worktreeIconHtml(s)}
           <span class="asb-session">${escapeHtml(label)}</span>${ActiveSessionsBar._attentionHtml(s)}

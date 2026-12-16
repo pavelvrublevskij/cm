@@ -5,7 +5,7 @@ const { PROJECTS_DIR, SKILLS_DIR, OUTPUT_STYLES_DIR, MCP_FILE, KEYBINDINGS_FILE,
 const { readJson, wrapRoute } = require('../lib/file-helpers');
 const { decodeSlug } = require('../lib/slug');
 const { buildIndex, calcCostMultiModel } = require('../lib/usage-index');
-const { scanSession, firstMeaningfulPrompt } = require('../lib/session-scan');
+const { scanSession, firstMeaningfulPrompt, stripPastedTags } = require('../lib/session-scan');
 const { stampActive, listAllActiveSessions } = require('../lib/session-status');
 const planCache = require('../lib/plan-cache');
 
@@ -25,6 +25,7 @@ function sessionHasPlan(sessionId, meta) {
 }
 
 function normalizePrompt(text) {
+  text = stripPastedTags(text);
   const m = (text || '').match(/<command-name>(\/[\w-]+)<\/command-name>/);
   return m ? m[1] : (text || '');
 }
@@ -89,7 +90,7 @@ router.get('/', wrapRoute(async (req, res) => {
             projectName: decodedPath,
             sessionId: e.sessionId,
             summary: custom || e.summary || '',
-            firstPrompt: isSkippablePrompt(e.firstPrompt) ? firstMeaningfulPrompt(meta, isSkippablePrompt, normalizePrompt) : (e.firstPrompt || ''),
+            firstPrompt: isSkippablePrompt(e.firstPrompt) ? firstMeaningfulPrompt(meta, isSkippablePrompt, normalizePrompt) : stripPastedTags(e.firstPrompt),
             messageCount: e.messageCount || 0,
             created: e.created || null,
             modified: e.modified || null,

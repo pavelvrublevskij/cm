@@ -50,7 +50,8 @@ async function worktreeStatuses(data) {
 router.get('/', wrapRoute(async (req, res) => {
   const data = board.readBoard();
   const [branches, worktrees] = await Promise.all([projectBranches(data), worktreeStatuses(data)]);
-  res.json({ ...data, status: board.laneStatus(data), projectBranches: branches, worktreeStatus: worktrees, readyDelayMs: runner.readyDelayMs() });
+  const cards = data.cards.map(c => (fs.existsSync(runner.logFileOf(c.id)) ? { ...c, hasLog: true } : c));
+  res.json({ ...data, cards, status: board.laneStatus(data), projectBranches: branches, worktreeStatus: worktrees, readyDelayMs: runner.readyDelayMs() });
 }));
 
 /** GET /api/task-board/attention — { waiting: tickets that need the user, active: tickets in Ready or a stage, inProgress: tickets in a stage, done } */
@@ -92,6 +93,16 @@ router.post('/cards/:id/resend', wrapRoute((req, res) => {
   send(res, runner.resend(req.params.id));
 }));
 
+/** POST /api/task-board/cards/:id/rerun — run a failed command stage again from its first line */
+router.post('/cards/:id/rerun', wrapRoute((req, res) => {
+  send(res, runner.rerun(req.params.id));
+}));
+
+/** GET /api/task-board/cards/:id/log — { text }: the full output of the ticket's command stages */
+router.get('/cards/:id/log', wrapRoute((req, res) => {
+  send(res, runner.commandLog(req.params.id));
+}));
+
 /** POST /api/task-board/cards/:id/reveal — the ticket's session is being opened: list it like any running session */
 router.post('/cards/:id/reveal', wrapRoute((req, res) => {
   send(res, runner.reveal(req.params.id));
@@ -129,18 +140,19 @@ router.post('/cards/:id/remote', wrapRoute((req, res) => {
 
 /**
  * DELETE /api/task-board/cards/:id — only from ToDo, Done or waiting in Finalize; the card's session
- * stays in history. Deleting a ticket also removes its worktree (its branch stays):
+ * stays in history. Deleting a ticket also removes its worktree (and its branch if merged):
  * { ok, warning, project, worktree } when the worktree had to stay, so it can be force-removed.
  */
 router.delete('/cards/:id', wrapRoute(async (req, res) => {
   const result = board.deleteCard(req.params.id);
   if (result.error || result.notFound) return send(res, result);
   const { card } = result;
+  fs.rmSync(runner.logFileOf(card.id), { force: true });
   const warning = card.worktree ? await runner.removeWorktree(card) : '';
   res.json(warning ? { ok: true, warning, project: card.project, worktree: card.worktree } : { ok: true, warning });
 }));
 
-/** POST /api/task-board/worktrees/force-remove — { project, worktree }: remove a kept worktree, discarding its changes; its branch stays */
+/** POST /api/task-board/worktrees/force-remove — { project, worktree }: remove a kept worktree, discarding its changes; its branch goes only if merged */
 router.post('/worktrees/force-remove', wrapRoute(async (req, res) => {
   send(res, await runner.forceRemoveWorktree(req.body || {}));
 }));
@@ -183,10 +195,10 @@ router.get('/lanes/:slug/workflow', wrapRoute((req, res) => {
   send(res, board.getWorkflow(req.params.slug));
 }));
 
-/** PUT /api/task-board/lanes/:slug/workflow — { stages?, remoteStages? } (each kept when left out) */
+/** PUT /api/task-board/lanes/:slug/workflow — { stages?, remoteStages?, rule?, remoteSessions? } (each kept when left out) */
 router.put('/lanes/:slug/workflow', wrapRoute((req, res) => {
   const body = req.body || {};
-  send(res, board.saveWorkflow(req.params.slug, body.stages, body.remoteStages));
+  send(res, board.saveWorkflow(req.params.slug, body.stages, body.remoteStages, body.rule, body.remoteSessions));
 }));
 
 /** POST /api/task-board/lanes/:slug/workflow/dismiss — keep the stages after a skill change */

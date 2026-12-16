@@ -7014,6 +7014,14 @@ body.git-split-dragging {
 .tb-preview--head .tb-preview-head {
   margin-bottom: 0;
 }
+.tb-preview-pin {
+  float: right;
+  margin-left: 8px;
+  color: var(--text-muted);
+}
+.tb-preview-pin.is-pinned {
+  color: var(--accent);
+}
 .tb-preview-title {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -7470,6 +7478,16 @@ body.git-split-dragging {
 .tb-wf-note {
   margin: 0 0 8px;
 }
+.tb-wf-rule {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.tb-wf-rule textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
 .tb-wf-remote-list {
   margin: 8px 0;
   padding: 0;
@@ -7569,6 +7587,20 @@ body.git-split-dragging {
   align-items: flex-start;
   gap: 6px;
 }
+.tb-cmd-output {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tb-cmd-log {
+  max-height: 70vh;
+}
 .tb-card-run {
   margin-top: 4px;
   font-size: 11px;
@@ -7579,6 +7611,37 @@ body.git-split-dragging {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
+}
+.tb-card-tasks {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.tb-card-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tb-card-task .spinner,
+.tb-line-tasks.spinner {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-width: 1.5px;
+}
+.tb-card-task-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-card-task-time {
+  flex-shrink: 0;
 }
 .tb-card-git {
   margin-top: 4px;
@@ -7641,6 +7704,22 @@ body.git-split-dragging {
   font-size: 11px;
   color: var(--accent);
   overflow-wrap: anywhere;
+}
+.tb-card-skip {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.tb-skip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.tb-skip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
 }
 
 /* Task Board: Pipeline and Radar views */
@@ -7779,6 +7858,27 @@ body.git-split-dragging {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tb-pl-tickets .tb-viz-ticket { align-items: flex-start; }
+.tb-pl-tickets .tb-viz-dot { margin-top: 5px; }
+.tb-viz-text--full {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+  line-height: 1.4;
+}
+.tb-viz-title, .tb-viz-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.tb-viz-desc {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 #task-board-body:has(> .tb-rd-lane) {
   display: flex;

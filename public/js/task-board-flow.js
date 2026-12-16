@@ -369,11 +369,11 @@ const TaskBoardFlow = {
   stagePanelHtml(wf, s) {
     const id = escapeAttr(s.id);
     const missing = (wf.missing || []).includes(s.id);
-    const types = [['skill', 'Skill'], ['agent', 'Agent'], ['prompt', 'Prompt'], ['workflow', 'Workflow']]
+    const types = TaskBoard.STAGE_TYPES
       .map(([v, label]) => `<option value="${v}"${v === s.type ? ' selected' : ''}>${label}</option>`).join('');
-    const promptLabel = s.type === 'prompt' ? 'What Claude should do'
-      : s.type === 'workflow' ? 'What the workflow should do' : 'Extra instructions (optional)';
-    const ref = s.type === 'prompt' || s.type === 'workflow' ? '' : `<label class="tbf-field">${s.type === 'skill' ? 'Skill' : 'Agent'}
+    const promptLabel = TaskBoard.promptLabel(s);
+    const ref = s.type === 'command' ? TaskBoard.commandFieldsHtml(s, (field, value) => `TaskBoardFlow.setStage('${id}', '${field}', ${value})`)
+      : s.type === 'prompt' || s.type === 'workflow' ? '' : `<label class="tbf-field">${s.type === 'skill' ? 'Skill' : 'Agent'}
         <select class="${missing ? 'tb-wf-ref--missing' : ''}" onchange="TaskBoardFlow.setStage('${id}', 'ref', this.value)">${
           TaskBoard.refOptions(wf.available, s).map(([v, label]) => `<option value="${escapeAttr(v)}"${v === s.ref ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')
         }</select></label>`;
@@ -448,8 +448,9 @@ const TaskBoardFlow = {
     s[field] = value;
     if (field === 'type') {
       const first = wf.available.find(a => a.kind === value);
-      s.ref = value === 'prompt' || value === 'workflow' ? '' : (first ? first.name : '');
+      s.ref = TaskBoard.REF_TYPES.includes(value) ? (first ? first.name : '') : '';
       if (value === 'workflow' && !s.prompt.trim()) s.prompt = TaskBoardFlow.WORKFLOW_PROMPT;
+      TaskBoard.commandDefaults(s, wf);
     }
     if (quiet) TaskBoardFlow.renderSvg();
     else TaskBoardFlow.render();

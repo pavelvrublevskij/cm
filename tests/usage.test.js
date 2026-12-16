@@ -466,3 +466,144 @@ test('getSessionUsage picks up a changed session file of its own project', async
   fs.utimesSync(file, later, later);
   assert.strictEqual(getSessionUsage('usage-scope-session', 's-1').totals.input_tokens, 15);
 });
+
+test('project/:slug refreshes only its project and worktrees, and filters by date', async () => {
+  const { readJson } = require('../lib/file-helpers');
+  const own = 'usage-dt-own';
+  const wt = own + '--claude-worktrees-cm-1';
+  const other = 'usage-dt-other';
+  const write = (slug, id, input, ts) => {
+    const dir = path.join(paths.PROJECTS_DIR, slug);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, id + '.jsonl'), JSON.stringify({
+      type: 'assistant', timestamp: ts,
+      message: { model: 'claude-sonnet-4-6', usage: { input_tokens: input, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+    }) + '\n');
+  };
+  write(own, 'a', 10, '2026-04-10T12:00:00Z');
+  write(own, 'b', 20, '2026-04-11T12:00:00Z');
+  write(wt, 'c', 30, '2026-04-11T12:00:00Z');
+  write(other, 'x', 99, '2026-04-11T12:00:00Z');
+
+  const res = await request(app).get(`/api/usage/project/${own}?from=2026-04-11&to=2026-04-11`);
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(res.body.sessionCount, 2);
+  assert.strictEqual(res.body.totals.input_tokens, 50);
+
+  const sessions = readJson(paths.USAGE_DB, { sessions: {} }).sessions;
+  assert.ok(sessions[`${wt}/c`], 'worktree session indexed');
+  assert.ok(!sessions[`${other}/x`], 'other project was not indexed');
+});
+
+test('usage index is not rewritten when nothing changed', async () => {
+  const { buildIndex, getProjectIndex } = require('../lib/usage-index');
+  buildIndex();
+  const writes = [];
+  const orig = fs.writeFileSync;
+  fs.writeFileSync = function (file, ...rest) {
+    if (path.resolve(String(file)) === path.resolve(paths.USAGE_DB)) writes.push(file);
+    return orig.call(this, file, ...rest);
+  };
+  try {
+    buildIndex();
+    getProjectIndex('usage-proj-gamma');
+    await request(app).get('/api/usage/project/usage-proj-gamma');
+  } finally {
+    fs.writeFileSync = orig;
+  }
+  assert.strictEqual(writes.length, 0);
+});
+
+test('project/:slug picks up a changed session file from the in-memory index', async () => {
+  const slug = 'usage-dt-mem';
+  const dir = path.join(paths.PROJECTS_DIR, slug);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'm-1.jsonl');
+  const entry = (input) => JSON.stringify({
+    type: 'assistant', timestamp: '2026-04-11T12:00:00Z',
+    message: { model: 'claude-sonnet-4-6', usage: { input_tokens: input, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+  });
+  fs.writeFileSync(file, entry(10) + '\n');
+  const first = await request(app).get(`/api/usage/project/${slug}`);
+  assert.strictEqual(first.body.totals.input_tokens, 10);
+
+  fs.appendFileSync(file, entry(5) + '\n');
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(file, later, later);
+  const second = await request(app).get(`/api/usage/project/${slug}`);
+  assert.strictEqual(second.body.totals.input_tokens, 15);
+
+  fs.rmSync(file);
+  const third = await request(app).get(`/api/usage/project/${slug}`);
+  assert.strictEqual(third.body.sessionCount, 0);
+});
+
+test('project/:slug drops sessions of a removed worktree folder, for the parent and the worktree slug', async () => {
+  const parent = 'usage-dt-rmwt';
+  const wt = parent + '--claude-worktrees-cm-9';
+  const dir = path.join(paths.PROJECTS_DIR, wt);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'w-1.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: '2026-04-11T12:00:00Z',
+    message: { model: 'claude-sonnet-4-6', usage: { input_tokens: 7, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+  }) + '\n');
+  assert.strictEqual((await request(app).get(`/api/usage/project/${parent}`)).body.sessionCount, 1);
+  assert.strictEqual((await request(app).get(`/api/usage/project/${wt}`)).body.sessionCount, 1);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.strictEqual((await request(app).get(`/api/usage/project/${wt}`)).body.sessionCount, 0);
+  assert.strictEqual((await request(app).get(`/api/usage/project/${parent}`)).body.sessionCount, 0);
+});
+
+test('a failed usage index write is retried on the next request', async () => {
+  const { readJson } = require('../lib/file-helpers');
+  const { getProjectIndex } = require('../lib/usage-index');
+  const slug = 'usage-dt-retry';
+  const dir = path.join(paths.PROJECTS_DIR, slug);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'r-1.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: '2026-04-11T12:00:00Z',
+    message: { model: 'claude-sonnet-4-6', usage: { input_tokens: 3, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+  }) + '\n');
+
+  const orig = fs.writeFileSync;
+  fs.writeFileSync = function (file, ...rest) {
+    if (path.resolve(String(file)) === path.resolve(paths.USAGE_DB)) throw new Error('EBUSY');
+    return orig.call(this, file, ...rest);
+  };
+  try {
+    assert.throws(() => getProjectIndex(slug));
+  } finally {
+    fs.writeFileSync = orig;
+  }
+  assert.ok(!readJson(paths.USAGE_DB, { sessions: {} }).sessions[`${slug}/r-1`]);
+
+  getProjectIndex(slug);
+  assert.ok(readJson(paths.USAGE_DB, { sessions: {} }).sessions[`${slug}/r-1`]);
+});
+
+test('removeSessionFromIndex removes the entry from memory and file', () => {
+  const { readJson } = require('../lib/file-helpers');
+  const { getProjectIndex, removeSessionFromIndex } = require('../lib/usage-index');
+  const slug = 'usage-dt-remove';
+  const dir = path.join(paths.PROJECTS_DIR, slug);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'd-1.jsonl'), JSON.stringify({
+    type: 'assistant', timestamp: '2026-04-11T12:00:00Z',
+    message: { model: 'claude-sonnet-4-6', usage: { input_tokens: 3, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+  }) + '\n');
+  assert.ok(getProjectIndex(slug).sessions[`${slug}/d-1`]);
+
+  removeSessionFromIndex(slug, 'd-1');
+  assert.ok(!readJson(paths.USAGE_DB, { sessions: {} }).sessions[`${slug}/d-1`]);
+
+  // An unrelated change saves the in-memory index; the removed entry must not come back with it.
+  const other = 'usage-dt-remove-other';
+  const otherDir = path.join(paths.PROJECTS_DIR, other);
+  fs.mkdirSync(otherDir, { recursive: true });
+  fs.writeFileSync(path.join(otherDir, 'o-1.jsonl'), '\n');
+  getProjectIndex(other);
+  const saved = readJson(paths.USAGE_DB, { sessions: {} }).sessions;
+  assert.ok(saved[`${other}/o-1`]);
+  assert.ok(!saved[`${slug}/d-1`]);
+});

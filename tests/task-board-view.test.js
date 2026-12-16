@@ -156,6 +156,23 @@ const WF = {
 };
 Flow.prepare(WF);
 
+test('the workflow editor has the general rule as an editable text, saved with the stages', async () => {
+  const html = TaskBoard.workflowHtml(Object.assign({}, WF, { rule: 'Never <push>.' }));
+  assert.match(html, /<textarea id="tb-wf-rule"[^>]*oninput="TaskBoard\._wf\.rule = this\.value">Never &lt;push&gt;\.<\/textarea>/);
+  const realApi = context.api, realToast = context.toast, realLoad = TaskBoard.load;
+  let sent;
+  context.api = async (url, opts) => { sent = opts; };
+  context.toast = () => {};
+  TaskBoard.load = () => {};
+  TaskBoard._wf = Object.assign({}, WF, { rule: 'Push when done' });
+  try {
+    await TaskBoard.saveWorkflow();
+  } finally {
+    context.api = realApi; context.toast = realToast; TaskBoard.load = realLoad; TaskBoard._wf = null;
+  }
+  assert.strictEqual(sent.body.rule, 'Push when done');
+});
+
 test('the workflow editor draws Ready, the stages and Done, with arrows between them', () => {
   const html = TaskBoard.workflowHtml(WF);
   assert.match(html, /data-node="ready"/);
@@ -443,6 +460,19 @@ test('a ticket in the workflow shows its run status, and why it waits', () => {
   assert.match(TaskBoard.badgeHtml(Object.assign({}, card, { run: { status: 'running' } })), /tb-badge--running" title="">running/);
 });
 
+test('background tasks of a running stage show with a spinner and the time elapsed', () => {
+  const startedAt = new Date(Date.now() - 65 * 60000).toISOString();
+  const card = { id: 'r', title: 'T', notes: '', project: 'p', column: 's-b',
+    run: { status: 'running', message: 'full test gate ~40m', tasks: [{ id: 'b1', label: 'Full <test> gate', startedAt }] } };
+  const html = TaskBoard.cardHtml(card, null, false);
+  assert.match(html, /tb-card-run">full test gate ~40m</);
+  assert.match(html, /<div class="tb-card-task" title="Full &lt;test&gt; gate"><span class="spinner"><\/span><span class="tb-card-task-label">Full &lt;test&gt; gate<\/span><span class="tb-card-task-time">1h 5m<\/span>/);
+  assert.match(TaskBoard.cardHtml(card, null, true), /tb-line-tasks spinner" title="Full &lt;test&gt; gate · 1h 5m"/);
+  assert.ok(!TaskBoard.cardHtml(Object.assign({}, card, { run: Object.assign({}, card.run, { status: 'needs_input' }) }), null, false).includes('tb-card-task'));
+  assert.strictEqual(TaskBoard.elapsed(new Date().toISOString()), '<1m');
+  assert.strictEqual(TaskBoard.elapsed(new Date(Date.now() - 12 * 60000).toISOString()), '12m');
+});
+
 test('no run badge outside the workflow; a closed ticket says why on hover', () => {
   assert.ok(!TaskBoard.inWorkflow({ column: 'done' }));
   assert.strictEqual(TaskBoard.badgeHtml({ column: 'done', run: { status: 'done' } }), '');
@@ -585,12 +615,12 @@ test('Recommend loads a chain of stages ending in Done', () => {
   delete context.toast;
 });
 
-test('deleting a ticket with a worktree says the worktree goes and the branch is kept', () => {
+test('deleting a ticket with a worktree says the worktree goes and the branch goes only if merged', () => {
   for (const column of ['todo', 'finalize', 'done']) {
-    assert.match(TaskBoard.deleteMessageHtml({ column, worktree: 'cm-ab12' }), /<code>\.claude\/worktrees\/cm-ab12<\/code> is removed; branch <code>worktree-cm-ab12<\/code> is kept/);
+    assert.match(TaskBoard.deleteMessageHtml({ column, worktree: 'cm-ab12' }), /<code>\.claude\/worktrees\/cm-ab12<\/code> is removed; branch <code>worktree-cm-ab12<\/code> is deleted if merged, otherwise kept/);
   }
   assert.ok(!TaskBoard.deleteMessageHtml({ column: 'done' }).includes('worktree'));
-  assert.match(TaskBoard.deleteMessageHtml({ column: 'finalize', finalized: true, worktree: 'cm-ab12', gitBranch: 'feature/login' }), /branch <code>feature\/login<\/code> is kept/);
+  assert.match(TaskBoard.deleteMessageHtml({ column: 'finalize', finalized: true, worktree: 'cm-ab12', gitBranch: 'feature/login' }), /branch <code>feature\/login<\/code> is deleted if merged, otherwise kept/);
   assert.match(TaskBoard.deleteMessageHtml({ column: 'done', worktree: 'cm-ab12' }), /uncommitted changes, it is kept and you can force-remove it, which discards them/);
 });
 
@@ -690,7 +720,7 @@ test('a re-render keeps each lane\'s horizontal scroll position', () => {
     querySelectorAll: () => current,
     set innerHTML(_) { current = lanes(['C--work-alpha', 'C--work-zeta']); }
   };
-  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) } });
+  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) }, getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0' }) });
   context.localStorage = { getItem: k => (k === TaskBoard.COMPACT_KEY ? '0' : null), setItem() {} };
   const board = TaskBoard.board;
   TaskBoard.board = BOARD;
@@ -699,6 +729,7 @@ test('a re-render keeps each lane\'s horizontal scroll position', () => {
   assert.strictEqual(current[0].cols.scrollLeft, 0);
   assert.strictEqual(current[1].cols.scrollLeft, 240);
   delete context.localStorage;
+  delete context.getComputedStyle;
   TaskBoard.board = board;
 });
 
@@ -707,13 +738,14 @@ test('a re-render keeps the board animations phase (Radar sweep, Pipeline track)
   let anims = [loop()];
   // A new array on each swap: only animations read after the redraw count
   const body = { querySelectorAll: () => [], set innerHTML(_) { anims = [loop()]; }, getAnimations: () => anims };
-  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) } });
+  Object.assign(context, { document: { getElementById: id => (id === 'task-board-body' ? body : null) }, getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0' }) });
   context.localStorage = { getItem: () => null, setItem() {} };
   const board = TaskBoard.board;
   TaskBoard.board = BOARD;
   TaskBoard.render();
   assert.strictEqual(anims[0].startTime, 0);
   delete context.localStorage;
+  delete context.getComputedStyle;
   TaskBoard.board = board;
 });
 
@@ -797,7 +829,7 @@ test('a ticket with a worktree shows its branch on the card, in the hover previe
   const card = { id: 'g', title: 'Fix login', notes: '', project: 'p', column: 'done', worktree: 'cm-ab12', gitBranch: 'worktree-cm-ab12' };
   assert.match(TaskBoard.cardHtml(card, null, false), /class="tb-card-git" title="Ticket branch">&#5833; worktree-cm-ab12</);
   assert.ok(!/data-id="g" title=/.test(TaskBoard.cardHtml(card, null, true)), 'no card tooltip in compact mode');
-  assert.strictEqual(TaskBoard.previewHeadHtml(card), '<div class="tb-preview-head"><div class="tb-preview-title">Fix login</div><div class="tb-preview-branch">Branch: worktree-cm-ab12</div></div>');
+  assert.strictEqual(TaskBoard.previewHeadHtml(card), '<div class="tb-preview-head"><button class="icon-btn tb-preview-pin" title="Pin preview" aria-label="Pin preview" aria-pressed="false"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="m11.29 8.71 2.65-2.65a.75.75 0 0 0 0-1.06L11 2.06a.75.75 0 0 0-1.06 0L7.29 4.71 4.53 5.4a.75.75 0 0 0-.35 1.26l2.06 2.06-3.97 3.97a.75.75 0 1 0 1.06 1.06l3.97-3.97 2.06 2.06a.75.75 0 0 0 1.26-.35Z"/></svg></button><div class="tb-preview-title">Fix login</div><div class="tb-preview-branch">Branch: worktree-cm-ab12</div></div>');
   assert.match(TaskBoard.sessionInfoHtml(card, null), /on branch <code>worktree-cm-ab12<\/code>/);
   assert.strictEqual(TaskBoard.gitBranchOf({ worktree: 'cm-old' }), 'worktree-cm-old', 'tickets from before gitBranch was stored');
   assert.ok(!TaskBoard.cardHtml({ id: 'n', title: 'x', notes: '', column: 'todo' }, null, false).includes('tb-card-git'));
@@ -891,13 +923,36 @@ test('Finalize and Done cards show a to-dos button with the open count, or done/
   assert.match(html, /tb-memo-count--open">1</);
   assert.match(html, /title="1 open to-do"/);
   assert.match(TaskBoard.cardHtml(card, [], true), /tb-card-memo/);
-  assert.doesNotMatch(TaskBoard.cardHtml({ ...card, column: 'todo' }, [], false), /tb-card-memo/);
+  assert.doesNotMatch(TaskBoard.cardHtml({ ...card, column: 'todo', todos: [] }, [], false), /tb-card-memo/);
   const done = TaskBoard.memoIconHtml({ ...card, todos: [{ text: 'a', done: true }, { text: 'b', done: true }] });
   assert.match(done, /tb-card-memo--has"/);
   assert.match(done, /tb-memo-count">2\/2</);
   const empty = TaskBoard.memoIconHtml({ ...card, todos: [] });
   assert.doesNotMatch(empty, /--has|tb-memo-count/);
   assert.match(empty, /title="Add to-dos"/);
+});
+
+test('to-dos stay visible on other stages, read-only there', () => {
+  const card = { id: '9', title: 'T', notes: '', project: 'C--work-zeta', column: 'todo', closed: false, todos: [{ text: 'a', done: true }, { text: 'b', done: false }] };
+  for (const column of ['todo', 'ready', 'stage-1']) {
+    assert.match(TaskBoard.cardHtml({ ...card, column }, [], false), /tb-memo-count--open">1</);
+    assert.match(TaskBoard.cardHtml({ ...card, column }, [], true), /tb-card-memo/);
+  }
+  const modals = [];
+  context.openModal = m => { modals.push(m); };
+  context.formGroup = (label, input) => `<label>${label}</label>${input}`;
+  context.setTimeout = () => {};
+  TaskBoard.board = { projects: {}, cards: [card] };
+  TaskBoard.openMemo('9');
+  assert.deepStrictEqual(modals[0].buttons.length, 0);
+  assert.strictEqual(modals[0].cancelLabel, 'Close');
+  assert.match(modals[0].body, /value="b" readonly/);
+  assert.match(modals[0].body, /disabled/);
+  assert.doesNotMatch(modals[0].body, /addTodoRow|todoToTicket|× |&times;/);
+  TaskBoard.board.cards[0] = { ...card, column: 'done' };
+  TaskBoard.openMemo('9');
+  assert.strictEqual(modals[1].buttons[0].label, 'Save');
+  assert.match(modals[1].body, /addTodoRow/);
 });
 
 test('a ticket with an unchecked to-do cannot be deleted', () => {
@@ -1100,12 +1155,13 @@ function previewEnv({ cards, api }) {
         const note = { textContent: '' };
         const list = fakeList();
         const input = { querySelector: s => (s === 'textarea' ? text : note) };
+        const pin = { attrs: {}, classes: new Set(), title: '', classList: { toggle(c, on) { if (on) pin.classes.add(c); else pin.classes.delete(c); } }, setAttribute(k, v) { pin.attrs[k] = v; } };
         return {
           style: {}, offsetWidth: 520, offsetHeight: 480, scrollTop: 0, clientHeight: 480, scrollHeight: 2000,
-          list, text, note,
+          list, text, note, pin,
           contains: () => false,
           remove() { this.removed = true; },
-          querySelector: s => (s === '.tb-preview-list' ? list : s === '.tb-preview-input textarea' ? text : s === '.tb-preview-input' ? input : null)
+          querySelector: s => (s === '.tb-preview-list' ? list : s === '.tb-preview-input textarea' ? text : s === '.tb-preview-input' ? input : s === '.tb-preview-pin' ? pin : null)
         };
       },
       body: { appendChild: el => appended.push(el) }
@@ -1171,7 +1227,7 @@ test('a ticket without a session shows a header-only preview and loads nothing',
   await timers[0].fn();
   const el = appended[0];
   assert.strictEqual(el.className, 'tb-preview tb-preview--head');
-  assert.strictEqual(el.innerHTML, '<div class="tb-preview-top"><div class="tb-preview-head"><div class="tb-preview-title">Plan &lt;x&gt;</div><div class="tb-preview-branch">Branch: worktree-cm-1</div></div></div>');
+  assert.strictEqual(el.innerHTML, '<div class="tb-preview-top"><div class="tb-preview-head"><button class="icon-btn tb-preview-pin" title="Pin preview" aria-label="Pin preview" aria-pressed="false"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="m11.29 8.71 2.65-2.65a.75.75 0 0 0 0-1.06L11 2.06a.75.75 0 0 0-1.06 0L7.29 4.71 4.53 5.4a.75.75 0 0 0-.35 1.26l2.06 2.06-3.97 3.97a.75.75 0 1 0 1.06 1.06l3.97-3.97 2.06 2.06a.75.75 0 0 0 1.26-.35Z"/></svg></button><div class="tb-preview-title">Plan &lt;x&gt;</div><div class="tb-preview-branch">Branch: worktree-cm-1</div></div></div>');
   assert.strictEqual(el.style.left, '258px');
   assert.deepStrictEqual(calls, []);
 });
@@ -1250,7 +1306,7 @@ test('a ticket with a session shows the header above the message box', async () 
   });
   TaskBoard.hoverCard('a');
   await timers[0].fn();
-  assert.match(appended[0].innerHTML, /^<div class="tb-preview-top"><div class="tb-preview-head"><div class="tb-preview-title">First line<\/div><\/div><div class="tb-preview-input">/);
+  assert.match(appended[0].innerHTML, /^<div class="tb-preview-top"><div class="tb-preview-head"><button class="icon-btn tb-preview-pin"[^]*?<\/button><div class="tb-preview-title">First line<\/div><\/div><div class="tb-preview-input">/);
   assert.ok(!appended[0].innerHTML.includes('tb-preview-branch'));
   assert.strictEqual(appended[0].className, 'tb-preview');
 });
@@ -1355,6 +1411,120 @@ test('opening or dragging a ticket closes its preview', () => {
   TaskBoard.openEditor = openEditor;
   assert.ok(timers[1].cleared);
   assert.strictEqual(TaskBoard._preview.id, null);
+});
+
+test('a pinned preview stays after leaving, re-renders, other cards, dragging and view switches; unpinning closes it as usual', async () => {
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1' }, { id: 'b', project: 'p', sessionId: 's2' }],
+    api: async () => ({ total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.onPointerMove({ clientX: 1, clientY: 2 });
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  const el = appended[0];
+  el.onclick({ target: { closest: s => (s === '.tb-preview-pin' ? {} : null) } });
+  assert.strictEqual(TaskBoard._preview.pinned, true);
+  assert.ok(el.pin.classes.has('is-pinned'));
+  assert.strictEqual(el.pin.attrs['aria-pressed'], 'true');
+  assert.strictEqual(el.pin.title, 'Unpin preview');
+  const before = timers.length;
+  TaskBoard.leavePreview();
+  el.onmouseleave();
+  assert.strictEqual(timers.length, before, 'no close timer while pinned');
+  TaskBoard.checkPreview();
+  TaskBoard.hoverCard('b');
+  TaskBoard.onDragStart({ target: { closest: () => null } });
+  const render = TaskBoard.render;
+  TaskBoard.render = () => {};
+  context.localStorage = { setItem() {} };
+  context.document.querySelectorAll = () => [];
+  TaskBoard.setView('radar');
+  TaskBoard.render = render;
+  assert.strictEqual(TaskBoard._preview.id, 'a');
+  assert.ok(!el.removed);
+  el.onclick({ target: { closest: () => null } });
+  assert.strictEqual(TaskBoard._preview.pinned, true, 'a click elsewhere in the preview keeps the pin');
+  TaskBoard.togglePin();
+  assert.strictEqual(el.pin.attrs['aria-pressed'], 'false');
+  assert.ok(el.removed, 'unpinned with the pointer outside: closed');
+  assert.strictEqual(TaskBoard._preview.id, null);
+});
+
+test('unpinning while the pointer is in the preview keeps it until the pointer leaves', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'a', project: 'p', sessionId: 's1' }], api: async () => ({ total: 0, messages: [] }) });
+  const under = { closest: () => null };
+  context.document.elementFromPoint = () => under;
+  TaskBoard.onPointerMove({ clientX: 1, clientY: 2 });
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  appended[0].contains = n => n === under;
+  TaskBoard.togglePin();
+  TaskBoard.togglePin();
+  assert.ok(!appended[0].removed);
+  appended[0].onmouseleave();
+  assert.strictEqual(timers[timers.length - 1].ms, 600);
+});
+
+test('a pinned preview closes when its ticket is opened or deleted', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'a', project: 'p', sessionId: 's1', column: 'todo' }], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  TaskBoard.togglePin();
+  const openEditor = TaskBoard.openEditor;
+  TaskBoard.openEditor = () => {};
+  TaskBoard.openCard('a');
+  TaskBoard.openEditor = openEditor;
+  assert.ok(appended[0].removed);
+  TaskBoard.hoverCard('a');
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.board.cards = [];
+  TaskBoard.checkPreview();
+  assert.ok(appended[1].removed);
+  assert.strictEqual(TaskBoard._preview.id, null);
+});
+
+test('a pinned header-only preview turns full in place and stays pinned when its ticket gets a session', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'b', project: 'p', title: 'T', notes: '' }], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  context.document.querySelector = () => null;
+  TaskBoard.hoverCard('b', { isConnected: true, getBoundingClientRect: () => ({ top: 300, left: 600, right: 700 }) });
+  await timers[0].fn();
+  TaskBoard.togglePin();
+  TaskBoard.board.cards[0].sessionId = 's9';
+  TaskBoard.checkPreview();
+  assert.ok(appended[0].removed);
+  assert.strictEqual(appended[1].className, 'tb-preview');
+  assert.deepStrictEqual([appended[1].style.left, appended[1].style.top], ['708px', '300px']);
+  assert.strictEqual(TaskBoard._preview.pinned, true);
+  assert.match(appended[1].innerHTML, /tb-preview-pin is-pinned" title="Unpin preview" aria-label="Pin preview" aria-pressed="true"/);
+  TaskBoard.hidePreview();
+});
+
+test('a pinned header-only preview near the window bottom stays inside the window once it turns full', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'b', project: 'p', title: 'T', notes: '' }], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('b');
+  await timers[0].fn();
+  appended[0].style.top = '840px';
+  TaskBoard.togglePin();
+  TaskBoard.board.cards[0].sessionId = 's9';
+  TaskBoard.checkPreview();
+  assert.strictEqual(appended[1].style.top, '412px', '900 - 480 - 8');
+  assert.strictEqual(appended[1].style.left, '258px');
+  TaskBoard.hidePreview();
+});
+
+test('pressing the pin does not focus it, so an unpinned preview still closes on leave', async () => {
+  const { timers, appended } = previewEnv({ cards: [{ id: 'a', project: 'p', sessionId: 's1' }], api: async () => ({ total: 0, messages: [] }) });
+  TaskBoard.hoverCard('a');
+  await timers[0].fn();
+  let prevented = 0;
+  appended[0].onmousedown({ target: { closest: s => (s === '.tb-preview-pin' ? {} : null) }, preventDefault: () => { prevented++; } });
+  appended[0].onmousedown({ target: { closest: () => null }, preventDefault: () => { prevented++; } });
+  assert.strictEqual(prevented, 1, 'only the pin keeps focus where it was');
 });
 
 test('scrolling a preview near its end loads the older messages below, with a loader meanwhile', async () => {
@@ -1876,6 +2046,35 @@ test('the Post-Finalize editor lists its stages, each with name, type, skill and
   assert.doesNotMatch(TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [] })), /tb-wf-remote-list/);
 });
 
+test('the Post-Finalize editor picks one new session for all stages or one per stage', () => {
+  context.formGroup = (label, input) => `<label>${label}</label>${input}`;
+  const html = TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [] }));
+  assert.match(html, /<label>Sessions<\/label><select id="tb-pf-sessions"/);
+  assert.match(html, /<option value="shared" selected>One new session for all stages<\/option><option value="stage">A new session for each stage<\/option>/);
+  assert.match(TaskBoard.remoteHtml(Object.assign({}, WF, { remoteStages: [], remoteSessions: 'stage' })), /<option value="stage" selected>/);
+});
+
+test('a ticket window links its Post-Finalize sessions', () => {
+  let modal = null;
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    setTimeout: () => {},
+    Projects: { data: [{ slug: 'p' }], selectHtml: () => '' }
+  });
+  TaskBoard.board = {
+    projects: { p: {} },
+    cards: [
+      { id: 'd', project: 'p', column: 'done', sessionId: 's1', postSessions: [{ sessionId: 'a1', sessionSlug: 'wt', title: 'Push <x>' }, { sessionId: 'a2', title: 'PR' }] },
+      { id: 'e', project: 'p', column: 'done', sessionId: 's2' }
+    ]
+  };
+  TaskBoard.openEditor('d');
+  assert.match(modal.body, /<label>Post-Finalize sessions<\/label><a href="#session-detail\/wt\/a1"[^>]*>Push &lt;x&gt;<\/a> · <a href="#session-detail\/p\/a2"[^>]*>PR<\/a>/);
+  TaskBoard.openEditor('e');
+  assert.doesNotMatch(modal.body, /Post-Finalize sessions/);
+});
+
 test('the main workflow editor has no Post-Finalize list, and says to keep stages up to Finalize local', () => {
   const html = TaskBoard.workflowHtml(Object.assign({}, WF, { remoteStages: [{ id: 's-r1', title: 'Push', type: 'prompt', ref: '', prompt: 'git push' }] }));
   assert.doesNotMatch(html, /tb-wf-remote/);
@@ -1922,6 +2121,74 @@ test('a Pipeline lane without main stages offers Set up, even when it has Post-F
   assert.doesNotMatch(TaskBoard.pipelineLaneHtml(POST_BOARD, 'p'), /No workflow yet/);
 });
 
+test('Pipeline stations share the lane width, never narrower than PL_STATION_W', () => {
+  assert.strictEqual(TaskBoard.plStationWidth(5, 1400), 280);
+  assert.strictEqual(TaskBoard.plStationWidth(5, 500), TaskBoard.PL_STATION_W);
+  assert.strictEqual(TaskBoard.plStationWidth(5, undefined), TaskBoard.PL_STATION_W);
+  const n = TaskBoard.stations(POST_BOARD, 'p').length;
+  const pl = TaskBoard.pipelineLaneHtml(POST_BOARD, 'p', n * 200 + 3);
+  assert.match(pl, new RegExp(`class="tb-pl-map" style="width:${n * 200}px"`));
+  assert.match(pl, /grid-template-columns:repeat\(\d+, 200px\)/);
+  assert.match(pl, new RegExp(`<svg class="tb-pl-svg" width="${n * 200}"`));
+  assert.match(TaskBoard.viewHtml(POST_BOARD, [], 'pipeline', n * 200), /repeat\(\d+, 200px\)/);
+});
+
+test('the lane width is the board body less its padding and the lane border', () => {
+  context.getComputedStyle = () => ({ paddingLeft: '16px', paddingRight: '16px' });
+  assert.strictEqual(TaskBoard.plLaneWidth({ clientWidth: 1000 }), 965);
+  delete context.getComputedStyle;
+});
+
+test('the Pipeline view redraws when the board width changes, not in other views or during a drag', () => {
+  let fire;
+  context.ResizeObserver = class { constructor(cb) { fire = cb; } observe() {} };
+  context.getComputedStyle = () => ({ paddingLeft: '0', paddingRight: '0' });
+  let view = 'pipeline';
+  context.localStorage = { getItem: k => (k === TaskBoard.VIEW_KEY ? view : null), setItem() {} };
+  const doc = context.document;
+  context.document = { querySelector: () => null };
+  const el = { clientWidth: 1002 };
+  const render = TaskBoard.render;
+  let renders = 0;
+  TaskBoard.render = () => { renders++; };
+  TaskBoard._bodyResize = null;
+  TaskBoard._plWidth = 999;
+  TaskBoard.observeBodyWidth(el);
+  fire();
+  assert.strictEqual(renders, 0, 'same width');
+  el.clientWidth = 0;
+  fire();
+  assert.strictEqual(renders, 0, 'board hidden');
+  el.clientWidth = 1402;
+  TaskBoard._drag = {};
+  fire();
+  assert.strictEqual(renders, 0, 'during a drag');
+  TaskBoard._drag = null;
+  view = 'board';
+  fire();
+  assert.strictEqual(renders, 0, 'another view');
+  view = 'pipeline';
+  fire();
+  assert.strictEqual(renders, 1);
+  TaskBoard.render = render;
+  TaskBoard._bodyResize = null;
+  context.document = doc;
+  delete context.ResizeObserver;
+  delete context.getComputedStyle;
+  delete context.localStorage;
+});
+
+test('a Pipeline ticket shows its heading and description; Radar only the heading', () => {
+  const titled = { id: 't', title: 'Fix <it>', notes: 'Line one\nLine two', column: 'todo' };
+  const html = TaskBoard.vizTicketHtml(titled, '', true);
+  assert.match(html, /<span class="tb-viz-title">Fix &lt;it&gt;<\/span><span class="tb-viz-desc">Line one\nLine two<\/span>/);
+  const untitled = TaskBoard.vizTicketHtml({ id: 'u', title: '', notes: 'Heading\nRest of it', column: 'todo' }, '', true);
+  assert.match(untitled, /<span class="tb-viz-title">Heading<\/span><span class="tb-viz-desc">Rest of it<\/span>/);
+  assert.doesNotMatch(TaskBoard.vizTicketHtml({ id: 'v', title: 'Only', notes: '', column: 'todo' }, '', true), /tb-viz-desc/);
+  assert.doesNotMatch(TaskBoard.vizTicketHtml(titled, 'tag'), /tb-viz-desc|tb-viz-title/);
+  assert.match(TaskBoard.pipelineLaneHtml(POST_BOARD, 'p'), /tb-viz-text--full/);
+});
+
 test('Pipeline and Radar show the Post-Finalize stages as stations after Finalize', () => {
   assert.deepStrictEqual(Array.from(TaskBoard.stations(POST_BOARD, 'p'), s => s.title), ['ToDo', 'Ready', 'Plan', 'Finalize', 'Push', 'PR', 'Done']);
   const pl = TaskBoard.pipelineLaneHtml(POST_BOARD, 'p');
@@ -1958,4 +2225,21 @@ test('the session banner names Finalize after the last stage on the path', () =>
   const card = { id: 'c1', title: 'T', notes: '', column: 's-a', run: { status: 'running' } };
   assert.match(TaskBoard.sessionInfoHtml(card, { index: 4, total: 5, last: true, title: 'QA note' }), /stage 5\/5: QA note → Finalize/);
   assert.ok(!TaskBoard.sessionInfoHtml(card, { index: 0, total: 5, last: false, title: 'Plan' }).includes('Finalize'));
+});
+
+test('a card names the stages it skips; the editor lists the lane stages to skip', () => {
+  const saved = TaskBoard.board;
+  TaskBoard.board = { cards: [], projects: { p: { stages: [{ id: 's-a', title: 'Read' }, { id: 's-b', title: 'Plan <x>' }] } } };
+  try {
+    const card = { id: 'k', title: 't', notes: '', project: 'p', column: 'todo', skip: ['s-b'] };
+    assert.match(TaskBoard.cardHtml(card, null, false), /tb-card-skip" title="Skips: Plan &lt;x&gt;">Skips 1 stage</);
+    assert.ok(!TaskBoard.cardHtml(Object.assign({}, card, { skip: [] }), null, false).includes('tb-card-skip'));
+    const field = TaskBoard.skipFieldHtml('p', ['s-b'], true);
+    assert.match(field, /value="s-a"> Read/);
+    assert.match(field, /value="s-b" checked> Plan &lt;x&gt;/);
+    assert.match(TaskBoard.skipFieldHtml('p', [], false), /value="s-a" disabled>/);
+    assert.strictEqual(TaskBoard.skipFieldHtml('none', [], true), '');
+  } finally {
+    TaskBoard.board = saved;
+  }
 });

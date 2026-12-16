@@ -66,8 +66,9 @@ const context = vm.createContext({
   setInterval: () => 1,
   clearInterval: () => {},
   api: async url => { harness.apiCalls.push(url); return {}; },
-  escapeHtml: s => String(s),
-  escapeAttr: s => String(s),
+  // As in utils.js: escapeHtml leaves quotes, escapeAttr does not.
+  escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+  escapeAttr: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
   decodeName: s => s,
   ActiveCount: { refresh: () => {} },
 });
@@ -365,4 +366,12 @@ test('a worktree session with changes not yet in its base shows a dot, only on w
     ActiveSessionsBar._worktreeStatus = {};
     context.api = savedApi;
   }
+});
+
+test('a quote in the session title stays inside the pill tooltip, so the rest cannot become attributes like hidden', () => {
+  ActiveSessionsBar._sessions = [{ slug: SLUG, sessionId: SESSION_A, kind: 'os', title: 'Board "never push" hidden notes' }];
+  ActiveSessionsBar._render();
+  const html = elementsById['asb-groups'].innerHTML;
+  assert.ok(html.includes('title="Board &quot;never push&quot; hidden notes"'));
+  assert.ok(html.includes('<span class="asb-session">Board "never push" hidden notes</span>'));
 });

@@ -37,6 +37,9 @@ process.stdin.on('end', () => {
     agentId: event.agent_id || '',
     toolUseId: event.tool_use_id || '',
     toolName: event.tool_name || '',
+    // A Bash command started in the background, and what it runs, for the ticket's card.
+    background: !!(event.tool_input && event.tool_input.run_in_background),
+    taskLabel: String((event.tool_input && (event.tool_input.description || event.tool_input.command)) || '').slice(0, 120),
     lastAssistantMessage: event.last_assistant_message || '',
     // Only its start: enough to tell which stage message was submitted.
     prompt: String(event.prompt || '').slice(0, 300)

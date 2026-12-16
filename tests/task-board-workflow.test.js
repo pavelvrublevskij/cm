@@ -291,3 +291,36 @@ test('a skill with disable-model-invocation is marked as not model-invocable', (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('skipStages leaves out skipped stages and sends arrows on along the skipped stage\'s default arrow', () => {
+  const stages = [
+    { id: 'a', title: 'A', branches: [{ when: 'x', to: 'c' }] },
+    { id: 'b', title: 'B', next: 'd' },
+    { id: 'c', title: 'C' },
+    { id: 'd', title: 'D' }
+  ];
+  assert.strictEqual(wf.skipStages(stages, []), stages);
+  assert.strictEqual(wf.skipStages(stages, undefined), stages);
+  const run = wf.skipStages(stages, ['b', 'c']);
+  assert.deepStrictEqual(run.map(s => [s.id, s.next]), [['a', 'd'], ['d', 'done']]);
+  assert.deepStrictEqual(run[0].branches, [{ when: 'x', to: 'd' }], 'a condition into a skipped stage goes on to the next one');
+  assert.deepStrictEqual(wf.skipStages(stages, ['d']).map(s => s.next), ['b', 'done', 'done']);
+  assert.deepStrictEqual(wf.skipStages(stages, ['a', 'b', 'c', 'd']), []);
+  assert.strictEqual(stages[0].branches[0].to, 'c', 'the lane\'s stages are not changed');
+});
+
+test('skipStages ends at Done when the skipped stages loop', () => {
+  const stages = [{ id: 'a', title: 'A', next: 'b' }, { id: 'b', title: 'B', next: 'c' }, { id: 'c', title: 'C', next: 'b' }];
+  assert.deepStrictEqual(wf.skipStages(stages, ['b', 'c']).map(s => [s.id, s.next]), [['a', 'done']]);
+});
+
+test('skipStages starts where Ready\'s arrow leads, and runs nothing when that is Done', () => {
+  const stages = [
+    { id: 'a', title: 'A', next: 'b', branches: [{ when: 'review failed', to: 'c' }] },
+    { id: 'b', title: 'B', next: 'done' },
+    { id: 'c', title: 'C', next: 'done' }
+  ];
+  assert.deepStrictEqual(wf.skipStages(stages, ['a', 'b']), [], 'a stage only a condition leads to is not a start');
+  const order = [{ id: 'x', title: 'X', next: 'z' }, { id: 'y', title: 'Y', next: 'done' }, { id: 'z', title: 'Z', next: 'y' }];
+  assert.deepStrictEqual(wf.skipStages(order, ['x']).map(s => s.id), ['z', 'y']);
+});
