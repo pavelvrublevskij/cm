@@ -311,6 +311,22 @@ test('a ticket keeps the lane stages it skips; unknown ids are dropped', async (
   assert.strictEqual(bad.status, 400);
 });
 
+test('a ticket keeps the Post-Finalize stages it skips', async () => {
+  await request(app).put(`/api/task-board/lanes/${SLUG}`).send({});
+  const saved = (await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({
+    stages: [{ title: 'Do', type: 'prompt', prompt: 'Do' }],
+    remoteStages: [{ title: 'Push', type: 'prompt', prompt: 'Push' }]
+  })).body;
+  const card = await addCard({ title: 'Task', project: SLUG, skip: [saved.remoteStages[0].id] });
+  assert.deepStrictEqual(card.skip, [saved.remoteStages[0].id]);
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  assert.strictEqual(res.status, 200, 'its main stages still run');
+  const clash = await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({
+    remoteStages: [{ id: saved.stages[0].id, title: 'Push', type: 'prompt', prompt: 'Push' }]
+  });
+  assert.strictEqual(clash.status, 400, 'a Post-Finalize stage cannot take a workflow stage id');
+});
+
 test('a ticket that skips every stage cannot go to Ready', async () => {
   await request(app).put(`/api/task-board/lanes/${SLUG}`).send({});
   const stages = (await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: [{ title: 'Do', type: 'prompt', prompt: 'Do' }] })).body.stages;
