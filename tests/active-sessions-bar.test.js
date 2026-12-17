@@ -329,7 +329,7 @@ test('applyColor updates the pill and resetting removes the tint', () => {
 });
 
 test('a Task Board session waiting for input shows its badge on the pill', () => {
-  context.TaskBoard = { attentionBadgeHtml: sid => (sid === SESSION_A ? '<span class="tb-badge tb-badge--needs_input">needs input</span>' : '') };
+  context.TaskBoard = { checkPreview() {}, attentionBadgeHtml: sid => (sid === SESSION_A ? '<span class="tb-badge tb-badge--needs_input">needs input</span>' : '') };
   ActiveSessionsBar._render();
   const html = elementsById['asb-groups'].innerHTML;
   assert.strictEqual(html.split('tb-badge--needs_input').length - 1, 1, 'only the waiting session has the badge');
@@ -368,10 +368,42 @@ test('a worktree session with changes not yet in its base shows a dot, only on w
   }
 });
 
-test('a quote in the session title stays inside the pill tooltip, so the rest cannot become attributes like hidden', () => {
+test('hovering a pill starts the session preview, and leaving it lets the preview close', () => {
+  const calls = [];
+  context.TaskBoard = {
+    attentionBadgeHtml: () => '',
+    hoverSession: (...args) => calls.push(['hover', ...args]),
+    leavePreview: () => calls.push(['leave']),
+    checkPreview: () => calls.push(['check']),
+    onPointerMove: () => {}
+  };
+  const handlers = {};
+  const pill = { dataset: { asbSlug: SLUG, asbSession: SESSION_A, asbKind: 'os' }, addEventListener: (ev, fn) => { handlers[ev] = fn; } };
+  const groups = elementsById['asb-groups'] || (elementsById['asb-groups'] = makeEl());
+  groups.querySelectorAll = sel => (sel === '.asb-pill' ? [pill] : []);
+  ActiveSessionsBar._sessions = [{ slug: SLUG, sessionId: SESSION_A, kind: 'os', title: 'T' }];
+  try {
+    ActiveSessionsBar._render();
+    assert.deepStrictEqual(calls.shift(), ['check'], 'a redraw rechecks the open preview');
+    handlers.mouseenter();
+    handlers.mouseleave();
+    ActiveSessionsBar._sessions = [];
+    ActiveSessionsBar._render();
+  } finally {
+    groups.querySelectorAll = () => [];
+    delete context.TaskBoard;
+  }
+  assert.deepStrictEqual(calls[0].slice(0, 3), ['hover', SLUG, SESSION_A]);
+  assert.strictEqual(calls[0][3], pill);
+  assert.deepStrictEqual(calls[1], ['leave']);
+  assert.deepStrictEqual(calls[2], ['check'], 'the bar emptied: its preview is rechecked');
+});
+
+test('a pill has no browser tooltip (hovering it shows the session preview), and a quote in its title stays text', () => {
   ActiveSessionsBar._sessions = [{ slug: SLUG, sessionId: SESSION_A, kind: 'os', title: 'Board "never push" hidden notes' }];
   ActiveSessionsBar._render();
   const html = elementsById['asb-groups'].innerHTML;
-  assert.ok(html.includes('title="Board &quot;never push&quot; hidden notes"'));
+  const pill = html.match(/<div class="asb-pill[^>]*>/)[0];
+  assert.ok(!pill.includes('title='));
   assert.ok(html.includes('<span class="asb-session">Board "never push" hidden notes</span>'));
 });

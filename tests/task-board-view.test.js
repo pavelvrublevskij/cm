@@ -1175,11 +1175,14 @@ function previewEnv({ cards, api }) {
     },
     SessionQuestions: { held: [], applied: [], setHeld(url, list) { this.held.push([url, list]); }, apply(root, url, can) { this.applied.push([url, can]); } },
     toast: () => {},
+    ActiveSessionsBar: { _sessions: [], _render() {}, _renderSidebar() {} },
     api: (url, opts) => (url.endsWith('/input-state') || url.endsWith('/input') ? Promise.resolve({ state: 'none' }) : api(url, opts))
   });
   TaskBoard.board = { cards, projects: {} };
   TaskBoard._drag = null;
   TaskBoard._preview = { id: null };
+  TaskBoard._pinned = [];
+  TaskBoard._sessionTickets = {};
   return { timers, intervals, appended };
 }
 
@@ -1441,11 +1444,12 @@ test('a pinned preview stays after leaving, re-renders, other cards, dragging an
   context.document.querySelectorAll = () => [];
   TaskBoard.setView('radar');
   TaskBoard.render = render;
-  assert.strictEqual(TaskBoard._preview.id, 'a');
+  const p = TaskBoard._pinned[0];
+  assert.strictEqual(p.id, 'a', 'set aside by the hover on b');
   assert.ok(!el.removed);
   el.onclick({ target: { closest: () => null } });
-  assert.strictEqual(TaskBoard._preview.pinned, true, 'a click elsewhere in the preview keeps the pin');
-  TaskBoard.togglePin();
+  assert.strictEqual(p.pinned, true, 'a click elsewhere in the preview keeps the pin');
+  el.onclick({ target: { closest: s => (s === '.tb-preview-pin' ? {} : null) } });
   assert.strictEqual(el.pin.attrs['aria-pressed'], 'false');
   assert.ok(el.removed, 'unpinned with the pointer outside: closed');
   assert.strictEqual(TaskBoard._preview.id, null);
@@ -2278,4 +2282,161 @@ test('a card names the stages it skips; the editor lists the lane stages to skip
   } finally {
     TaskBoard.board = saved;
   }
+});
+
+test('several previews stay pinned at once: a pinned one no longer blocks hovering another, and the same ticket opens once', async () => {
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1' }, { id: 'b', project: 'p', sessionId: 's2' }, { id: 'c', project: 'p', sessionId: 's3' }],
+    api: async () => ({ total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  const pinClick = { target: { closest: s => (s === '.tb-preview-pin' ? {} : null) } };
+  TaskBoard.hoverCard('a');
+  await timers[timers.length - 1].fn();
+  appended[0].onclick(pinClick);
+  TaskBoard.hoverCard('b');
+  await timers[timers.length - 1].fn();
+  appended[1].onclick(pinClick);
+  TaskBoard.hoverCard('c');
+  await timers[timers.length - 1].fn();
+  assert.strictEqual(appended.length, 3);
+  assert.deepStrictEqual(TaskBoard._pinned.map(p => p.id), ['a', 'b']);
+  assert.strictEqual(TaskBoard._preview.id, 'c');
+  assert.ok(!appended[0].removed && !appended[1].removed);
+  const before = timers.length;
+  TaskBoard.leavePreview();
+  timers[timers.length - 1].fn(); // grace over: c closes, the pinned ones stay
+  assert.ok(appended[2].removed);
+  TaskBoard.hoverCard('a');
+  assert.strictEqual(timers.length, before + 1, 'a pinned ticket gets no second preview');
+  appended[0].onclick(pinClick); // unpinned with the pointer outside: only a closes
+  assert.ok(appended[0].removed);
+  assert.ok(!appended[1].removed);
+  assert.deepStrictEqual(TaskBoard._pinned.map(p => p.id), ['b']);
+  TaskBoard.hidePreview(TaskBoard._pinned[0]);
+  assert.deepStrictEqual(TaskBoard._pinned, []);
+});
+
+test('a pinned preview set aside by another hover still fills its conversation', async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1' }, { id: 'b', project: 'p', sessionId: 's2' }],
+    api: async url => { if (url.includes('/s1?')) await gate; return { total: 1, messages: [{ text: url.includes('/s1?') ? 'from a' : 'from b' }] }; }
+  });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('a');
+  const shown = timers[0].fn();
+  TaskBoard.togglePin();
+  TaskBoard.hoverCard('b');
+  release();
+  await shown;
+  assert.strictEqual(appended[0].list.innerHTML, '<msg>from a</msg>');
+  TaskBoard.hidePreview(TaskBoard._pinned[0]);
+});
+
+test('opening a ticket closes its own previews, while other pinned ones stay; a view switch keeps pinned ones', async () => {
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1', column: 'todo' }, { id: 'b', project: 'p', sessionId: 's2', column: 'todo' }],
+    api: async () => ({ total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('a');
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.hoverCard('b');
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.hideUnpinned();
+  assert.ok(!appended[0].removed && !appended[1].removed);
+  const openEditor = TaskBoard.openEditor;
+  TaskBoard.openEditor = () => {};
+  TaskBoard.openCard('a');
+  TaskBoard.openEditor = openEditor;
+  assert.ok(appended[0].removed);
+  assert.ok(!appended[1].removed);
+  TaskBoard.hidePreview();
+});
+
+test('hovering an active sessions bar pill previews its session above the bar: its ticket, else its title and branch', async () => {
+  const calls = [];
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1', title: 'Ticket' }],
+    api: async url => { calls.push(url); return { total: 0, messages: [] }; }
+  });
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain <s>', lastGitBranch: 'main' }];
+  const pill = { isConnected: true, dataset: { asbSession: 's5', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) };
+  TaskBoard.hoverSession('C--x', 's5', pill);
+  assert.strictEqual(TaskBoard._preview.id, 'session:s5');
+  await timers[timers.length - 1].fn();
+  assert.match(appended[0].innerHTML, /Plain &lt;s&gt;/);
+  assert.match(appended[0].innerHTML, /Branch: main/);
+  assert.ok(calls.some(u => u.startsWith('/api/projects/C--x/sessions/s5?')));
+  assert.deepStrictEqual([appended[0].style.left, appended[0].style.top], ['100px', '372px'], '860 - 8 - 480');
+  TaskBoard.hidePreview();
+  TaskBoard.hoverSession('C--p', 's1', { isConnected: true, dataset: { asbSession: 's1', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 0, bottom: 30, left: 1500, right: 1590 }) });
+  assert.strictEqual(TaskBoard._preview.id, 'a', 'a ticket session previews its ticket');
+  await timers[timers.length - 1].fn();
+  assert.deepStrictEqual([appended[1].style.left, appended[1].style.top], ['1072px', '38px'], 'bar at the top: below it, inside the window');
+  TaskBoard.hidePreview();
+});
+
+test('a pinned session preview closes once its session leaves the active sessions bar', async () => {
+  const { timers, appended } = previewEnv({ cards: [], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain' }];
+  TaskBoard.hoverSession('C--x', 's5', { isConnected: true, dataset: { asbSession: 's5', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) });
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.checkPreview();
+  assert.ok(!appended[0].removed);
+  context.ActiveSessionsBar._sessions = [];
+  TaskBoard.checkPreview();
+  assert.ok(appended[0].removed);
+});
+
+test('a pill of a ticket session previews its ticket though the board was never loaded, so the ticket card gets no second preview', async () => {
+  const ticket = { id: 'a', project: 'p', sessionSlug: 'C--x', sessionId: 's5', title: 'Ticket' };
+  const { timers, appended } = previewEnv({
+    cards: [],
+    api: async url => (url === '/api/task-board/session/s5' ? { card: ticket } : { total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain' }];
+  TaskBoard.hoverSession('C--x', 's5', { isConnected: true, dataset: { asbSession: 's5', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) });
+  assert.strictEqual(TaskBoard._preview.id, 'session:s5', 'unknown at first');
+  await new Promise(r => setImmediate(r));
+  assert.strictEqual(TaskBoard._preview.id, 'a', 'switched to the ticket while pending');
+  await timers[timers.length - 1].fn();
+  assert.match(appended[0].innerHTML, /Ticket/);
+  TaskBoard.togglePin();
+  const before = timers.length;
+  TaskBoard.hoverCard('a');
+  assert.strictEqual(timers.length, before);
+  TaskBoard.checkPreview();
+  assert.ok(!appended[0].removed, 'a pinned ticket preview known only from the lookup stays');
+  TaskBoard.hidePreview();
+});
+
+test('a bar preview finds its own pill again after a redraw, also when the session has several pills', async () => {
+  const { timers } = previewEnv({ cards: [], api: async () => ({ total: 0, messages: [] }) });
+  const asked = [];
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain' }];
+  context.document.querySelector = sel => { asked.push(sel); return { getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) }; };
+  TaskBoard.hoverSession('C--x', 's5', { isConnected: false, dataset: { asbSession: 's5', asbKind: 'readonly', asbInstance: 'i2' } });
+  await timers[timers.length - 1].fn();
+  assert.deepStrictEqual(asked, ['.asb-pill[data-asb-session="s5"][data-asb-kind="readonly"][data-asb-instance="i2"]']);
+  assert.strictEqual(TaskBoard.pillSelector({ dataset: { asbSession: 's5', asbKind: 'os' } }), '.asb-pill[data-asb-session="s5"][data-asb-kind="os"]:not([data-asb-instance])');
+  TaskBoard.hidePreview();
+});
+
+test('a bar preview taller than the room above the pill stays inside the window', () => {
+  context.window = { innerWidth: 1600, innerHeight: 500 };
+  const el = { style: {}, offsetWidth: 520, offsetHeight: 480 };
+  TaskBoard.placePreviewOverBar(el, { top: 470, bottom: 495, left: 100, right: 200 });
+  assert.strictEqual(el.style.top, '8px');
+  TaskBoard.placePreviewOverBar(el, { top: 0, bottom: 30, left: 100, right: 200 });
+  assert.strictEqual(el.style.top, '12px', 'bar at the top: 500 - 480 - 8 caps the 38px below it');
 });
