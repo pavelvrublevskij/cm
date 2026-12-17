@@ -1182,9 +1182,15 @@ test('a ticket cannot be moved out of Finalize while its Merge runs', async () =
   const [card] = await readyTickets(GIT_SLUG, 1);
   await until(() => spawned.length === 1);
   await toWaitingInFinalize(card, 0, 'fix/x');
+  // The merge commit's hook holds the Merge until the move was refused.
+  const hold = path.join(HOME, 'merge-hold');
+  fs.writeFileSync(hold, '');
+  fs.writeFileSync(path.join(GIT_ROOT, '.git', 'hooks', 'pre-merge-commit'),
+    `#!/bin/sh\nwhile [ -f "${hold.replace(/\\/g, '/')}" ]; do sleep 0.05; done\n`, { mode: 0o755 });
   const merging = request(app).post(`/api/task-board/cards/${card.id}/merge`).then(r => r);
   await until(() => runner.landingBusy(card.id));
   const res = await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'todo' });
+  fs.rmSync(hold);
   assert.strictEqual(res.status, 400);
   assert.match(res.body.error, /being merged/);
   assert.strictEqual((await merging).status, 200);
@@ -1785,6 +1791,63 @@ test('removing the remote stages sends tickets without a worktree waiting for th
   assert.deepStrictEqual([c.column, c.finalized, c.run.message], ['done', false, 'Post-Finalize stages removed']);
 });
 
+/** A ticket of the plain (no git) lane that skips the given stages, through its one stage and Finalize. */
+async function skippingTicketToFinalize(skip) {
+  const card = (await request(app).post('/api/task-board/cards').send({ project: SLUG, notes: 'ticket', skip })).body.card;
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  await finalizeDone(0);
+  return cardOf(card.id);
+}
+
+test('a ticket skipping a Post-Finalize stage runs only the others', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  const card = await skippingTicketToFinalize([saved.remoteStages[0].id]);
+  assert.deepStrictEqual([card.column, card.finalized], ['finalize', true]);
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.deepStrictEqual([res.status, res.body.card.run.message], [200, 'Post-Finalize 1/1: Notify']);
+  await hook(1, 'SessionStart', { sessionId: POST_SID });
+  assert.match(pasted(spawned[1].entry)[0], /^\[Task Board · Post-Finalize stage 1\/1: Notify\]/);
+  await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  const done = await cardOf(card.id);
+  assert.deepStrictEqual([done.column, done.run.message], ['done', 'Post-Finalize workflow finished']);
+});
+
+test('a ticket skipping every Post-Finalize stage goes straight to Done', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await skippingTicketToFinalize([saved.remoteStages[0].id]);
+  assert.strictEqual(card.column, 'done');
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'the ticket is not waiting in Finalize']);
+});
+
+test('Run Post-Finalize takes the Post-Finalize stages to skip picked in the ticket window', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  const card = await plainTicketToFinalize();
+  const bad = await request(app).post(`/api/task-board/cards/${card.id}/remote`).send({ skip: 'x' });
+  assert.strictEqual(bad.status, 400);
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`).send({ skip: [saved.remoteStages[1].id, 's-unknown00'] });
+  assert.deepStrictEqual([res.status, res.body.card.run.message, res.body.card.skip], [200, 'Post-Finalize 1/1: Push', [saved.remoteStages[1].id]]);
+});
+
+test('Run Post-Finalize skipping every stage sends a ticket without a worktree to Done', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await plainTicketToFinalize();
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`).send({ skip: [saved.remoteStages[0].id] });
+  assert.deepStrictEqual([res.status, res.body.card.column, res.body.card.run.message], [200, 'done', 'Post-Finalize stages skipped']);
+  assert.strictEqual(spawned.length, 1, 'no Post-Finalize session');
+});
+
+test('removing the Post-Finalize stages a waiting ticket does not skip sends it to Done', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  const card = await skippingTicketToFinalize([saved.remoteStages[0].id]);
+  assert.strictEqual(card.column, 'finalize');
+  await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: saved.remoteStages.slice(0, 1) });
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.finalized], ['done', false]);
+});
+
 /** Without auto-submit: claude sends only what the test submits. */
 function manualDriver() {
   runner._reset();
@@ -2045,4 +2108,38 @@ test('a waiting ticket left with no stage to run is closed, and the next ticket 
   assert.ok(c.closed);
   assert.match(c.run.message, /skips every stage/);
   assert.strictEqual((await cardOf(next.id)).column, stages[0].id);
+});
+
+test('without git, lanes of one project share its folder: a lane waits while another one runs a ticket there', async () => {
+  await setStages(['Plan']);
+  const lane = (await request(app).post('/api/task-board/lanes').send({ project: SLUG })).body.id;
+  assert.strictEqual(lane, SLUG + '~2');
+  await request(app).put(`/api/task-board/lanes/${lane}/workflow`).send({ stages: [{ title: 'Fix', type: 'prompt', prompt: 'Do Fix' }] });
+  const first = await addTicket({ notes: 'ABC-1' });
+  const second = await addTicket({ notes: 'ABC-2', lane });
+  for (const c of [first, second]) await request(app).post(`/api/task-board/cards/${c.id}/move`).send({ column: 'ready' });
+  assert.strictEqual(spawned.length, 1, 'one claude at a time in the project folder');
+  assert.strictEqual((await cardOf(first.id)).column, (await board()).projects[SLUG].stages[0].id);
+  assert.strictEqual((await cardOf(second.id)).column, 'ready');
+});
+
+test('in a git project two lanes each run their own ticket, in its own worktree, with their own stages', async () => {
+  makeRepo();
+  await request(app).put('/api/task-board/lanes/' + GIT_SLUG).send({});
+  await request(app).put(`/api/task-board/lanes/${GIT_SLUG}/workflow`).send({ stages: [{ title: 'Plan', type: 'prompt', prompt: 'Do Plan' }] });
+  const lane = (await request(app).post('/api/task-board/lanes').send({ project: GIT_SLUG })).body.id;
+  await request(app).put(`/api/task-board/lanes/${lane}/workflow`)
+    .send({ stages: [{ title: 'Fix', type: 'prompt', prompt: 'Do Fix' }, { title: 'Test', type: 'prompt', prompt: 'Do Test' }] });
+  const add = async fields => (await request(app).post('/api/task-board/cards').send(Object.assign({ project: GIT_SLUG }, fields))).body.card;
+  const first = await add({ notes: 'ABC-1' });
+  const second = await add({ notes: 'ABC-2', lane });
+  const third = await add({ notes: 'ABC-3', lane });
+  for (const c of [first, second, third]) await request(app).post(`/api/task-board/cards/${c.id}/move`).send({ column: 'ready' });
+  await until(() => spawnOf(first) !== -1 && spawnOf(second) !== -1);
+  assert.strictEqual(spawnOf(third), -1, 'one ticket at a time in each lane');
+  assert.strictEqual(spawned[spawnOf(first)].projectPath, wtDir(first));
+  assert.strictEqual(spawned[spawnOf(second)].projectPath, wtDir(second));
+  assert.strictEqual((await cardOf(first.id)).column, (await board()).projects[GIT_SLUG].stages[0].id);
+  assert.strictEqual((await cardOf(second.id)).column, (await board()).projects[lane].stages[0].id);
+  assert.strictEqual((await cardOf(third.id)).column, 'ready');
 });

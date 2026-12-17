@@ -27,6 +27,9 @@ const TaskBoard = {
   PREVIEW_SENT_RETRY_MS: 500,
   PREVIEW_SENT_TRIES: 10,
   _preview: { id: null },
+  _pinned: [],
+  _sessionTickets: {},
+  SESSION_PREVIEW: 'session:',
   _pointer: null,
 
   /**
@@ -146,10 +149,21 @@ const TaskBoard = {
    * The closed mark (with why, on hover), the countdown of a ticket waiting in Ready, or the live
    * run status of a ticket in the workflow.
    */
-  /** The lane's Post-Finalize (remote) stages, run by hand on a ticket waiting in Finalize. */
-  remoteStagesOf(card) {
-    const lane = ((TaskBoard.board || {}).projects || {})[card.project];
+  /** The lane's Post-Finalize (remote) stages this ticket runs (not the ones it skips), run by hand on a ticket waiting in Finalize. */
+  remoteStagesOf(card, board = TaskBoard.board) {
+    const lane = ((board || {}).projects || {})[TaskBoard.laneOf(card)];
+    return ((lane && lane.remoteStages) || []).filter(s => !(card.skip || []).includes(s.id));
+  },
+
+  /** All of the lane's Post-Finalize stages, skipped or not. */
+  laneRemoteStages(card) {
+    const lane = ((TaskBoard.board || {}).projects || {})[TaskBoard.laneOf(card)];
     return (lane && lane.remoteStages) || [];
+  },
+
+  /** The Post-Finalize stage a ticket runs now (card.remoteStage counts only the stages it runs), or undefined. */
+  postStageOf(card, board = TaskBoard.board) {
+    return TaskBoard.inPost(card) ? TaskBoard.remoteStagesOf(card, board)[card.remoteStage] : undefined;
   },
 
   /** A ticket running one of its lane's Post-Finalize stages (card.remoteStage is that stage's index). */
@@ -162,7 +176,7 @@ const TaskBoard = {
     const list = ((board.projects || {})[key] || {}).remoteStages || [];
     return list.map((s, i) => ({
       id: 'post:' + i, title: s.title || s.id, post: true,
-      has: c => c.project === key && TaskBoard.inPost(c) && c.remoteStage === i
+      has: c => TaskBoard.laneOf(c) === key && (TaskBoard.postStageOf(c, board) || {}).id === s.id
     }));
   },
 
@@ -188,9 +202,10 @@ const TaskBoard = {
     return `<span class="tb-badge tb-badge--${run.status}" title="${escapeAttr(run.message || '')}">${label}</span>`;
   },
 
-  /** A ticket in the workflow opens its session (live terminal); any other opens the editor. */
+  /** A ticket in the workflow opens its session (live terminal); any other opens the editor. Its own previews close; other pinned ones stay. */
   openCard(id) {
-    TaskBoard.hidePreview();
+    TaskBoard.hideUnpinned();
+    [TaskBoard._preview, ...TaskBoard._pinned].filter(p => p.id === id).forEach(p => TaskBoard.hidePreview(p));
     const card = TaskBoard.findCard(id);
     if (!card) return;
     if (TaskBoard.inWorkflow(card) && card.sessionId) {
@@ -211,19 +226,58 @@ const TaskBoard = {
     TaskBoard._pointer = { x: e.clientX, y: e.clientY };
   },
 
+  /** The hover preview and the pinned ones set aside by a newer hover. */
+  isPreviewOpen(p) {
+    return p === TaskBoard._preview || TaskBoard._pinned.includes(p);
+  },
+
+  /** A ticket by its id, or an active session's card by its session preview id. */
+  previewCard(id) {
+    if (!id.startsWith(TaskBoard.SESSION_PREVIEW)) return TaskBoard.findCard(id) || Object.values(TaskBoard._sessionTickets).find(c => c.id === id);
+    const sessionId = id.slice(TaskBoard.SESSION_PREVIEW.length);
+    const s = ActiveSessionsBar._sessions.find(x => x.sessionId === sessionId);
+    return s ? TaskBoard.sessionCard(s.slug, sessionId) : null;
+  },
+
+  /** An active session's preview card: its ticket when it runs one (from the board, else as last looked up), else its title and branch. */
+  sessionCard(slug, sessionId) {
+    const ticket = TaskBoard.board.cards.find(c => c.sessionId === sessionId) || TaskBoard._sessionTickets[sessionId];
+    if (ticket) return ticket;
+    const s = ActiveSessionsBar._sessions.find(x => x.sessionId === sessionId) || {};
+    return { id: TaskBoard.SESSION_PREVIEW + sessionId, title: s.title || sessionId.slice(0, 12), sessionId, sessionSlug: slug, project: slug, gitBranch: s.lastGitBranch || '' };
+  },
+
+  /** The preview id of a ticket element or an active sessions bar pill under the pointer. */
+  previewTargetAt(under) {
+    const card = under && under.closest(TaskBoard.CARD_SEL);
+    if (card) return { id: card.dataset.id, el: card };
+    const pill = under && under.closest('.asb-pill');
+    if (pill) return { id: TaskBoard.sessionCard(pill.dataset.asbSlug, pill.dataset.asbSession).id, el: pill, bar: TaskBoard.pillSelector(pill) };
+    return null;
+  },
+
+  /** Finds this pill again after the bar redraws: a session can have several pills (read-only instances). */
+  pillSelector(pill) {
+    const d = pill.dataset;
+    return `.asb-pill[data-asb-session="${CSS.escape(d.asbSession)}"][data-asb-kind="${CSS.escape(d.asbKind || '')}"]` +
+      (d.asbInstance ? `[data-asb-instance="${CSS.escape(d.asbInstance)}"]` : ':not([data-asb-instance])');
+  },
+
   /** A re-render replaces the cards without a mouseout: keep the preview only while the pointer is still on its card or in it. */
   checkPreview() {
+    TaskBoard._pinned.slice().forEach(q => TaskBoard.checkPinned(q));
     const p = TaskBoard._preview, at = TaskBoard._pointer;
     if (!p.id) return;
     if (p.pinned) { TaskBoard.checkPinned(p); return; }
     const under = at && document.elementFromPoint(at.x, at.y);
-    const card = under && under.closest(TaskBoard.CARD_SEL);
-    if ((card && card.dataset.id === p.id) || (p.el && p.el.contains(under))) {
-      const now = p.headOnly && TaskBoard.findCard(p.id);
+    const target = TaskBoard.previewTargetAt(under);
+    const onTarget = target && target.id === p.id;
+    if (onTarget || (p.el && p.el.contains(under))) {
+      const now = p.headOnly && TaskBoard.previewCard(p.id);
       if (now && now.sessionId) {
-        const anchor = card && card.dataset.id === p.id ? card : p.anchor;
+        const anchor = onTarget ? target.el : p.anchor;
         TaskBoard.hidePreview();
-        TaskBoard._preview = { id: now.id, anchor };
+        TaskBoard._preview = { id: now.id, anchor, bar: p.bar };
         TaskBoard.showPreview(now);
       }
       return;
@@ -234,18 +288,19 @@ const TaskBoard = {
 
   /** A pinned preview stays until unpinned: it closes only when its ticket is gone, and turns full when the ticket gets a session. */
   checkPinned(p) {
-    const now = TaskBoard.findCard(p.id);
-    if (!now) { TaskBoard.hidePreview(); return; }
+    const now = TaskBoard.previewCard(p.id);
+    if (!now) { TaskBoard.hidePreview(p); return; }
     if (!p.headOnly || !now.sessionId) return;
     const pos = { left: p.el.style.left, top: p.el.style.top };
-    TaskBoard.hidePreview();
-    TaskBoard._preview = { id: now.id, pinned: true, pos };
-    TaskBoard.showPreview(now);
+    const current = p === TaskBoard._preview;
+    TaskBoard.hidePreview(p);
+    const q = { id: now.id, pinned: true, pos, bar: p.bar };
+    if (current) TaskBoard._preview = q; else TaskBoard._pinned.push(q);
+    TaskBoard.showPreview(now, q);
   },
 
   /** The pin keeps the open preview while the user looks elsewhere; unpinning lets it close as usual. */
-  togglePin() {
-    const p = TaskBoard._preview;
+  togglePin(p = TaskBoard._preview) {
     if (!p.el) return;
     p.pinned = !p.pinned;
     const pin = p.el.querySelector('.tb-preview-pin');
@@ -254,7 +309,15 @@ const TaskBoard = {
       pin.setAttribute('aria-pressed', String(p.pinned));
       pin.title = p.pinned ? 'Unpin preview' : 'Pin preview';
     }
-    if (!p.pinned) TaskBoard.checkPreview();
+    if (p.pinned) return;
+    // Only the hover preview is ever unpinned: an unpinned set-aside one takes its place.
+    if (p !== TaskBoard._preview) {
+      const cur = TaskBoard._preview;
+      if (cur.pinned && cur.el) TaskBoard._pinned.push(cur); else TaskBoard.hidePreview();
+      TaskBoard._pinned = TaskBoard._pinned.filter(q => q !== p);
+      TaskBoard._preview = p;
+    }
+    TaskBoard.checkPreview();
   },
 
   onCardOut(e) {
@@ -263,15 +326,39 @@ const TaskBoard = {
     TaskBoard.leavePreview();
   },
 
-  /** anchor: the hovered ticket element, when known. */
-  hoverCard(id, anchor) {
+  /**
+   * Hovering a pill of the active sessions bar previews its session like a ticket. The board may not
+   * be loaded on this view: the session's ticket is looked up meanwhile, and a pending preview switches to it.
+   */
+  hoverSession(slug, sessionId, anchor) {
+    const bar = TaskBoard.pillSelector(anchor);
+    TaskBoard.hoverCard(TaskBoard.sessionCard(slug, sessionId).id, anchor, bar);
+    if (TaskBoard.board.cards.some(c => c.sessionId === sessionId)) return;
+    api('/api/task-board/session/' + encodeURIComponent(sessionId)).then(info => {
+      const before = TaskBoard.sessionCard(slug, sessionId).id;
+      if (info && info.card) TaskBoard._sessionTickets[sessionId] = info.card;
+      else delete TaskBoard._sessionTickets[sessionId];
+      const now = TaskBoard.sessionCard(slug, sessionId).id;
+      const p = TaskBoard._preview;
+      if (now === before || p.id !== before || p.el) return;
+      TaskBoard.hidePreview();
+      TaskBoard.hoverCard(now, anchor, bar);
+    }, () => {});
+  },
+
+  /** anchor: the hovered ticket element, when known. bar: the anchor is an active sessions bar pill (its selector). */
+  hoverCard(id, anchor, bar) {
     const p = TaskBoard._preview;
-    if (p.id === id) { clearTimeout(p.hide); if (anchor && !p.el) p.anchor = anchor; return; }
-    if (p.el) return; // passing over other cards on the way to the open preview
-    TaskBoard.hidePreview();
-    const card = TaskBoard.findCard(id);
+    if (p.id === id) { clearTimeout(p.hide); if (anchor && !p.el) { p.anchor = anchor; p.bar = bar || null; } return; }
+    if (TaskBoard._pinned.some(q => q.id === id)) return; // already pinned open
+    if (p.el && !p.pinned) return; // passing over other cards on the way to the open preview
+    if (p.el && p.pinned) {
+      TaskBoard._pinned.push(p);
+      TaskBoard._preview = { id: null };
+    } else TaskBoard.hidePreview();
+    const card = TaskBoard.previewCard(id);
     if (!card || TaskBoard._drag) return;
-    TaskBoard._preview = { id, anchor, timer: setTimeout(() => TaskBoard.showPreview(card), TaskBoard.PREVIEW_DELAY_MS) };
+    TaskBoard._preview = { id, anchor, bar: bar || null, timer: setTimeout(() => TaskBoard.showPreview(card), TaskBoard.PREVIEW_DELAY_MS) };
   },
 
   /** Before the preview shows, leaving cancels it; once shown, a short grace lets the pointer move into it. */
@@ -289,25 +376,39 @@ const TaskBoard = {
     TaskBoard.hidePreview();
     const at = TaskBoard._pointer;
     const under = at && document.elementFromPoint(at.x, at.y);
-    const card = under && under.closest(TaskBoard.CARD_SEL);
-    if (card) TaskBoard.hoverCard(card.dataset.id, card);
+    const target = TaskBoard.previewTargetAt(under);
+    if (target) TaskBoard.hoverCard(target.id, target.el, target.bar);
   },
 
-  hidePreview() {
-    const p = TaskBoard._preview;
+  /** Closes one preview: the hover preview unless another is given. */
+  hidePreview(p = TaskBoard._preview) {
     clearTimeout(p.timer);
     clearTimeout(p.hide);
     clearInterval(p.refresh);
     if (p.el) p.el.remove();
-    TaskBoard._preview = { id: null };
+    if (p === TaskBoard._preview) TaskBoard._preview = { id: null };
+    else TaskBoard._pinned = TaskBoard._pinned.filter(q => q !== p);
+  },
+
+  /** Closes the hover preview unless it is pinned; pinned ones stay open across views. */
+  hideUnpinned() {
+    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
+  },
+
+  /** The clicked preview goes over the others. */
+  previewToFront(p) {
+    [TaskBoard._preview, ...TaskBoard._pinned].forEach(q => { if (q.el) q.el.style.zIndex = ''; });
+    if (p.el) p.el.style.zIndex = '951';
   },
 
   /**
    * Radar shows a ticket twice (dot and legend): the hovered element while it is still shown, else
    * the ticket's element under the pointer (a re-render replaced it), else its first element.
+   * bar: the selector of the session's pill in the active sessions bar.
    */
-  previewAnchor(id, hovered) {
+  previewAnchor(id, hovered, bar) {
     if (hovered && hovered.isConnected === true) return hovered;
+    if (bar) return document.querySelector(bar);
     const at = TaskBoard._pointer;
     const under = at && document.elementFromPoint(at.x, at.y);
     const el = under && under.closest(TaskBoard.CARD_SEL);
@@ -315,21 +416,21 @@ const TaskBoard = {
     return document.querySelector(`#task-board-body :is(${TaskBoard.CARD_SEL})[data-id="${CSS.escape(id)}"]`);
   },
 
-  async showPreview(card) {
-    const p = TaskBoard._preview;
-    const anchor = p.pos ? null : TaskBoard.previewAnchor(card.id, p.anchor);
-    if (!anchor && !p.pos) { TaskBoard.hidePreview(); return; }
+  async showPreview(card, p = TaskBoard._preview) {
+    const anchor = p.pos ? null : TaskBoard.previewAnchor(card.id, p.anchor, p.bar);
+    if (!anchor && !p.pos) { TaskBoard.hidePreview(p); return; }
     const el = document.createElement('div');
     el.className = 'tb-preview';
-    el.onclick = e => { if (e.target.closest('.tb-preview-pin')) TaskBoard.togglePin(); };
+    el.onclick = e => { if (e.target.closest('.tb-preview-pin')) TaskBoard.togglePin(p); };
     // A focused pin would count as typing in the preview and keep it open once unpinned.
-    el.onmousedown = e => { if (e.target.closest('.tb-preview-pin')) e.preventDefault(); };
+    el.onmousedown = e => { TaskBoard.previewToFront(p); if (e.target.closest('.tb-preview-pin')) e.preventDefault(); };
     el.onmouseenter = () => clearTimeout(p.hide);
-    el.onmouseleave = () => TaskBoard.leavePreview();
+    el.onmouseleave = () => { if (p === TaskBoard._preview) TaskBoard.leavePreview(); };
     el.onmousemove = TaskBoard.onPointerMove;
     document.body.appendChild(el);
     p.timer = null;
     p.el = el;
+    TaskBoard.previewToFront(p);
     const head = TaskBoard.previewHeadHtml(card, p.pinned);
     if (!card.sessionId) {
       p.headOnly = true;
@@ -384,7 +485,7 @@ const TaskBoard = {
   async loadPreviewInput(p) {
     let data = { state: 'none', questions: [] };
     try { data = await api(TaskBoard.previewSessionUrl(p.card) + '/input-state'); } catch (_) {}
-    if (TaskBoard._preview !== p) return;
+    if (!TaskBoard.isPreviewOpen(p)) return;
     SessionQuestions.setHeld(TaskBoard.previewSessionUrl(p.card), data.questions);
     TaskBoard.applyPreviewQuestions(p);
     if (p.sending) return;
@@ -425,7 +526,7 @@ const TaskBoard = {
     TaskBoard.loadPreviewInput(p);
   },
 
-  /** A pinned preview that is redrawn keeps its place, kept inside the window; any other goes beside its ticket. */
+  /** A pinned preview that is redrawn keeps its place, kept inside the window; any other goes beside its ticket, or over its bar pill. */
   positionPreview(p, el, anchor) {
     if (p.pos) {
       const gap = 8;
@@ -433,7 +534,18 @@ const TaskBoard = {
       el.style.top = Math.max(gap, Math.min(parseFloat(p.pos.top), window.innerHeight - el.offsetHeight - gap)) + 'px';
       return;
     }
-    TaskBoard.placePreview(el, anchor.getBoundingClientRect());
+    if (p.bar) TaskBoard.placePreviewOverBar(el, anchor.getBoundingClientRect());
+    else TaskBoard.placePreview(el, anchor.getBoundingClientRect());
+  },
+
+  /** Over an active sessions bar pill: above it, or below when the bar is at the top; kept inside the window. */
+  placePreviewOverBar(el, rect) {
+    const gap = 8;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const left = Math.max(gap, Math.min(rect.left, window.innerWidth - w - gap));
+    const top = rect.top < window.innerHeight / 2 ? rect.bottom + gap : rect.top - gap - h;
+    el.style.left = left + 'px';
+    el.style.top = Math.max(gap, Math.min(top, window.innerHeight - h - gap)) + 'px';
   },
 
   /** Beside the card: on its right when it fits, else on its left; kept inside the window. */
@@ -456,7 +568,7 @@ const TaskBoard = {
     try {
       data = await api(`${TaskBoard.previewSessionUrl(card)}?offset=${p.offset}&limit=${TaskBoard.PREVIEW_MESSAGES}`);
     } catch (_) { /* shown below */ }
-    if (TaskBoard._preview !== p) return;
+    if (!TaskBoard.isPreviewOpen(p)) return;
     p.loading = false;
     const loader = list.querySelector('.tb-preview-loader');
     if (loader) loader.remove();
@@ -486,7 +598,7 @@ const TaskBoard = {
     try {
       data = await api(`${TaskBoard.previewSessionUrl(p.card)}?offset=0&limit=${Math.max(p.offset, TaskBoard.PREVIEW_MESSAGES)}`);
     } catch (_) { /* the next tick tries again */ }
-    if (TaskBoard._preview !== p) return;
+    if (!TaskBoard.isPreviewOpen(p)) return;
     p.loading = false;
     if (!data || !data.total) return;
     p.total = data.total;
@@ -505,7 +617,7 @@ const TaskBoard = {
   /** Claude Code logs a sent message a moment after it gets it: refresh shortly until it shows (or the tries run out). */
   followSent(p, before, tries) {
     TaskBoard.refreshPreview(p).then(() => {
-      if (TaskBoard._preview !== p || p.total > before || tries <= 1) return;
+      if (!TaskBoard.isPreviewOpen(p) || p.total > before || tries <= 1) return;
       setTimeout(() => TaskBoard.followSent(p, before, tries - 1), TaskBoard.PREVIEW_SENT_RETRY_MS);
     });
   },
@@ -633,7 +745,7 @@ const TaskBoard = {
   setView(id) {
     document.querySelectorAll('.action-menu-panel.open').forEach(p => p.classList.remove('open'));
     try { localStorage.setItem(TaskBoard.VIEW_KEY, id); } catch (_) {}
-    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
+    TaskBoard.hideUnpinned();
     TaskBoard.render();
   },
 
@@ -660,7 +772,32 @@ const TaskBoard = {
 
   /** Project lanes by name. */
   laneKeys(board) {
-    return Object.keys(board.projects || {}).sort((a, b) => decodeName(a).localeCompare(decodeName(b)));
+    return Object.keys(board.projects || {}).sort((a, b) => TaskBoard.laneName(a).localeCompare(TaskBoard.laneName(b), undefined, { numeric: true }));
+  },
+
+  /** A project's first lane is keyed by its slug; another lane of the same project by "<slug>~<n>". */
+  EXTRA_LANE: /^(.+)~([2-9]|[1-9]\d+)$/,
+
+  /** The project slug a lane belongs to. */
+  projectOf(key) {
+    const m = TaskBoard.EXTRA_LANE.exec(key);
+    return m ? m[1] : key;
+  },
+
+  /** The lane a card sits in. */
+  laneOf(card) {
+    return card.lane || card.project;
+  },
+
+  /** A project's first lane while the project has other lanes: it is removed after them. */
+  hasOtherLanes(board, key) {
+    return TaskBoard.projectOf(key) === key && Object.keys(board.projects || {}).some(k => k !== key && TaskBoard.projectOf(k) === key);
+  },
+
+  /** The lane's name: the project's, with "#n" for another lane of the same project. */
+  laneName(key) {
+    const m = TaskBoard.EXTRA_LANE.exec(key);
+    return m ? decodeName(m[1]) + ' #' + m[2] : decodeName(key);
   },
 
   /**
@@ -677,7 +814,7 @@ const TaskBoard = {
     else middle = stages.map(s => ({ id: s.id, title: s.title || s.id, stage: true }));
     const fixed = id => ({ id, title: TaskBoard.COLUMN_TITLES[id] });
     let post = TaskBoard.postStations(board, key);
-    if (compact && post.length) post = [{ id: 'post', title: 'Post-Finalize', post: true, has: c => c.project === key && TaskBoard.inPost(c) }];
+    if (compact && post.length) post = [{ id: 'post', title: 'Post-Finalize', post: true, has: c => TaskBoard.laneOf(c) === key && TaskBoard.inPost(c) }];
     return [fixed('todo'), fixed('ready')].concat(middle, [fixed('finalize')], post, [fixed('done')]);
   },
 
@@ -807,7 +944,7 @@ const TaskBoard = {
       return;
     }
     try {
-      await api('/api/task-board/cards', { method: 'POST', body: { project: card.project, notes: text } });
+      await api('/api/task-board/cards', { method: 'POST', body: { project: card.project, lane: card.lane, notes: text } });
     } catch (e) {
       if (index !== -1) await api(url, { method: 'PUT', body: { todos: saved } }).catch(() => {});
       btn.disabled = false;
@@ -860,19 +997,22 @@ const TaskBoard = {
 
   /** The lane's stages this ticket skips, as a small tag naming them. */
   skipHtml(card) {
-    const stages = ((TaskBoard.board.projects || {})[card.project] || {}).stages || [];
+    const lane = (TaskBoard.board.projects || {})[TaskBoard.laneOf(card)] || {};
+    const stages = (lane.stages || []).concat(lane.remoteStages || []);
     const names = stages.filter(s => (card.skip || []).includes(s.id)).map(s => s.title);
     if (!names.length) return '';
     return `<div class="tb-card-skip" title="${escapeAttr('Skips: ' + names.join(', '))}">Skips ${names.length} stage${names.length === 1 ? '' : 's'}</div>`;
   },
 
-  /** Checkboxes for the stages of the project's lane the ticket skips; read-only outside ToDo. */
-  skipFieldHtml(project, skip, editable) {
-    const stages = ((TaskBoard.board.projects || {})[project] || {}).stages || [];
-    if (!stages.length) return '';
-    const dis = editable ? '' : ' disabled';
-    return formGroup('Skip stages', `<div class="tb-skip-list">${stages.map(s =>
-      `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${dis}> ${escapeHtml(s.title)}</label>`).join('')}</div>`);
+  /**
+   * Checkboxes for the stages and Post-Finalize stages of the project's lane the ticket skips; read-only outside ToDo,
+   * but the Post-Finalize ones stay editable while the ticket waits in Finalize (postEditable).
+   */
+  skipFieldHtml(key, skip, editable, postEditable = editable) {
+    const lane = (TaskBoard.board.projects || {})[key] || {};
+    const group = (label, stages, on) => stages.length ? formGroup(label, `<div class="tb-skip-list">${stages.map(s =>
+      `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${on ? '' : ' disabled'}> ${escapeHtml(s.title)}</label>`).join('')}</div>`) : '';
+    return group('Skip stages', lane.stages || [], editable) + group('Skip Post-Finalize stages', lane.remoteStages || [], postEditable);
   },
 
   /** Time since an ISO date: "<1m", "12m" or "1h 5m". */
@@ -915,6 +1055,12 @@ const TaskBoard = {
     return cards.every(c => c.column === 'todo' || c.column === 'done');
   },
 
+  /** Tickets of every lane of the lane's project: they share its checkout and branch. */
+  projectCards(board, key) {
+    const project = TaskBoard.projectOf(key);
+    return (board.cards || []).filter(c => c.project === project);
+  },
+
   /** The lane's project branch, a button opening the git panel's branch picker for this project. */
   laneBranchHtml(key, projectBranch, cards) {
     const can = TaskBoard.canSwitchBranch(cards);
@@ -932,15 +1078,16 @@ const TaskBoard = {
   /** Opens the branch picker under a lane's branch; its uncommitted file count decides whether switching asks first. */
   async openBranchPicker(key) {
     if (GitBranchPicker.isOpenIn('tb-branch-picker-' + key)) return GitBranchPicker.close();
-    const info = await GitApi.info(key) || {};
+    const slug = TaskBoard.projectOf(key);
+    const info = await GitApi.info(slug) || {};
     const files = (info.files || []).length;
     GitBranchPicker.open({
-      slug: key,
+      slug,
       panelId: 'tb-branch-picker-' + key,
       files: () => files,
       label: () => info.branch || '',
       checkout: async (name, remote, stash) => {
-        await GitActions.checkoutIn(key, name, remote, stash);
+        await GitActions.checkoutIn(slug, name, remote, stash);
         await TaskBoard.load();
       },
     });
@@ -948,32 +1095,33 @@ const TaskBoard = {
 
   laneHtml(board, key, compact) {
     const columns = TaskBoard.laneColumns(board, key, compact);
-    const cards = (board.cards || []).filter(c => c.project === key);
+    const cards = (board.cards || []).filter(c => TaskBoard.laneOf(c) === key);
     const lane = board.projects[key];
     const stages = lane.stages || [];
     const status = (board.status || {})[key] || {};
     const k = escapeAttr(key);
+    const p = escapeAttr(TaskBoard.projectOf(key));
     const flags = (status.missing && status.missing.length ? '<span class="tb-flag tb-flag--error" title="A stage uses a skill or agent this project no longer has">Missing skill</span>' : '')
       + (status.skillsChanged ? '<span class="tb-flag" title="Skills or agents changed since the workflow was saved">Skills changed</span>' : '');
     const projectBranch = (board.projectBranches || {})[key];
     const head = `<div class="tb-lane-head">
-        <span class="tb-lane-name">${escapeHtml(decodeName(key))}</span>
-        ${projectBranch ? TaskBoard.laneBranchHtml(key, projectBranch, cards) : ''}
+        <span class="tb-lane-name">${escapeHtml(TaskBoard.laneName(key))}</span>
+        ${projectBranch ? TaskBoard.laneBranchHtml(key, projectBranch, TaskBoard.projectCards(board, key)) : ''}
         <span class="git-count-badge">${cards.length}</span>
         <button class="btn btn-sm tb-workflow-btn" onclick="TaskBoard.openWorkflow('${k}')">Workflow${stages.length ? ' · ' + stages.length : ''}</button>
         ${TaskBoard.postButtonHtml(lane, k)}
         <div class="action-menu tb-new-session">
           <button class="btn btn-sm" onclick="event.stopPropagation(); Sessions.toggleActionMenu(this)">New Session <span class="dd-arrow"></span></button>
           <div class="action-menu-panel">
-            <button class="action-menu-item" onclick="event.stopPropagation(); Sessions.newSessionOS('${k}')">In OS terminal</button>
-            <button class="action-menu-item" onclick="event.stopPropagation(); Sessions.newSessionBrowser('${k}')">In browser terminal</button>
+            <button class="action-menu-item" onclick="event.stopPropagation(); Sessions.newSessionOS('${p}')">In OS terminal</button>
+            <button class="action-menu-item" onclick="event.stopPropagation(); Sessions.newSessionBrowser('${p}')">In browser terminal</button>
           </div>
         </div>
         ${flags}
         <label class="tb-parallel" title="Run several of this project's tickets at once (limit in CM Settings); in a git project each gets its own worktree, otherwise they share the project folder">
           <input type="checkbox"${lane.parallel ? ' checked' : ''} onchange="TaskBoard.setParallel('${escapeAttr(key)}', this.checked)"> Parallel
         </label>
-        ${!cards.length ? `<button class="btn btn-sm tb-lane-remove" onclick="TaskBoard.removeLane('${escapeAttr(key)}')" title="Remove lane">&times;</button>` : ''}
+        ${!cards.length && !TaskBoard.hasOtherLanes(board, key) ? `<button class="btn btn-sm tb-lane-remove" onclick="TaskBoard.removeLane('${escapeAttr(key)}')" title="Remove lane">&times;</button>` : ''}
       </div>`;
     const cols = columns.map(col => {
       if (col.placeholder) {
@@ -1014,7 +1162,7 @@ const TaskBoard = {
   chipsHtml(keys, hidden, withAll) {
     const all = withAll
       ? `<button class="tb-chip tb-chip--all${keys.some(k => hidden.includes(k)) ? '' : ' active'}" onclick="TaskBoard.toggleAllLanes()">All</button>` : '';
-    return `<div class="tb-chips">${all}${keys.map(k => `<button class="tb-chip${hidden.includes(k) ? '' : ' active'}" onclick="TaskBoard.toggleLaneVisible('${escapeAttr(k)}')">${escapeHtml(decodeName(k))}</button>`).join('')}</div>`;
+    return `<div class="tb-chips">${all}${keys.map(k => `<button class="tb-chip${hidden.includes(k) ? '' : ' active'}" onclick="TaskBoard.toggleLaneVisible('${escapeAttr(k)}')">${escapeHtml(TaskBoard.laneName(k))}</button>`).join('')}</div>`;
   },
 
   /** The board in the chosen view: Board / Compact (Kanban), Pipeline (subway map) or Radar (one for the shown projects). Pure, for tests. */
@@ -1070,8 +1218,8 @@ const TaskBoard = {
     const stages = (board.projects[key].stages || []).length;
     const projectBranch = withBranch && (board.projectBranches || {})[key];
     return `<div class="tb-lane-head">
-        <span class="tb-lane-name">${escapeHtml(decodeName(key))}</span>
-        ${projectBranch ? TaskBoard.laneBranchHtml(key, projectBranch, cards) : ''}
+        <span class="tb-lane-name">${escapeHtml(TaskBoard.laneName(key))}</span>
+        ${projectBranch ? TaskBoard.laneBranchHtml(key, projectBranch, TaskBoard.projectCards(board, key)) : ''}
         <span class="git-count-badge">${cards.length}</span>
         <button class="btn btn-sm tb-workflow-btn" onclick="TaskBoard.openWorkflow('${k}')">Workflow${stages ? ' · ' + stages : ''}</button>
         ${TaskBoard.postButtonHtml(board.projects[key], k)}
@@ -1099,7 +1247,7 @@ const TaskBoard = {
    * width, shared by the stations (see plStationWidth).
    */
   pipelineLaneHtml(board, key, width) {
-    const cards = (board.cards || []).filter(c => c.project === key);
+    const cards = (board.cards || []).filter(c => TaskBoard.laneOf(c) === key);
     const stations = TaskBoard.stations(board, key);
     const n = stations.length, W = TaskBoard.plStationWidth(n, width), Y = 46;
     const x = i => i * W + W / 2;
@@ -1177,7 +1325,7 @@ const TaskBoard = {
       const titles = new Set(keys.filter(k => stagesOf(k)[i]).map(k => stagesOf(k)[i].title || stagesOf(k)[i].id));
       return {
         id: '', title: titles.size === 1 ? Array.from(titles)[0] : `Stage ${i + 1}`, stage: true,
-        has: c => stagesOf(c.project).findIndex(s => s.id === c.column) === i
+        has: c => stagesOf(TaskBoard.laneOf(c)).findIndex(s => s.id === c.column) === i
       };
     });
     const postOf = k => ((board.projects || {})[k] || {}).remoteStages || [];
@@ -1186,7 +1334,7 @@ const TaskBoard = {
       const titles = new Set(keys.filter(k => postOf(k)[i]).map(k => postOf(k)[i].title || postOf(k)[i].id));
       return {
         id: '', title: titles.size === 1 ? Array.from(titles)[0] : `Post-Finalize ${i + 1}`, stage: true, post: true,
-        has: c => TaskBoard.inPost(c) && c.remoteStage === i
+        has: c => TaskBoard.inPost(c) && !!postOf(TaskBoard.laneOf(c))[i] && (TaskBoard.postStageOf(c, board) || {}).id === postOf(TaskBoard.laneOf(c))[i].id
       };
     });
     const finalize = Object.assign(fixed('finalize'), { has: c => c.column === 'finalize' && !TaskBoard.inPost(c) });
@@ -1200,7 +1348,7 @@ const TaskBoard = {
    * tickets (project, and stage when it differs from the row), to drag onto ToDo, Ready or Done.
    */
   radarHtml(board, keys) {
-    const cards = (board.cards || []).filter(c => keys.includes(c.project));
+    const cards = (board.cards || []).filter(c => keys.includes(TaskBoard.laneOf(c)));
     const stations = TaskBoard.radarStations(board, keys);
     const multi = keys.length > 1;
     const rings = stations.slice(0, -1);
@@ -1230,8 +1378,8 @@ const TaskBoard = {
         ${dots}
       </svg>`;
     const stageName = c => {
-      const lane = (board.projects || {})[c.project] || {};
-      const st = TaskBoard.inPost(c) ? (lane.remoteStages || [])[c.remoteStage] : (lane.stages || []).find(x => x.id === c.column);
+      const lane = (board.projects || {})[TaskBoard.laneOf(c)] || {};
+      const st = TaskBoard.inPost(c) ? TaskBoard.postStageOf(c, board) : (lane.stages || []).find(x => x.id === c.column);
       return st ? st.title || st.id : '';
     };
     const legend = stations.map(s => {
@@ -1241,7 +1389,7 @@ const TaskBoard = {
         ? ` data-column="${s.id}" ondragover="TaskBoard.onDragOver(event)" ondragleave="TaskBoard.onDragLeave(event)" ondrop="TaskBoard.onDrop(event)"` : '';
       const tickets = list.map(c => {
         const stage = s.stage && stageName(c) !== s.title ? stageName(c) : '';
-        return TaskBoard.vizTicketHtml(c, [multi ? decodeName(c.project) : '', stage].filter(Boolean).join(' · '));
+        return TaskBoard.vizTicketHtml(c, [multi ? TaskBoard.laneName(TaskBoard.laneOf(c)) : '', stage].filter(Boolean).join(' · '));
       }).join('');
       return `<li class="${s.stage ? 'tb-rd-leg--stage' : ''}${alert ? ' tb-rd-leg--alert' : ''}"${drop}>
           <div class="tb-rd-leg-head"><span class="tb-rd-leg-name">${escapeHtml(s.title)}</span><span class="tb-col-count">${list.length}</span></div>
@@ -1271,11 +1419,13 @@ const TaskBoard = {
       return;
     }
     const projectField = card
-      ? formGroup('Project', `<div class="tb-editor-project">${escapeHtml(decodeName(card.project))}</div>`)
+      ? formGroup('Project', `<div class="tb-editor-project">${escapeHtml(TaskBoard.laneName(TaskBoard.laneOf(card)))}</div>`)
         + (TaskBoard.gitBranchOf(card) ? formGroup('Branch', `<div class="tb-editor-project tb-card-git">${escapeHtml(TaskBoard.gitBranchOf(card))}${card.baseBranch ? ' &larr; ' + escapeHtml(card.baseBranch) : ''}</div>`) : '')
         + (card.prUrl ? formGroup('Pull request', `<div class="tb-editor-project"><a href="${escapeAttr(card.prUrl)}" target="_blank" rel="noopener">${escapeHtml(card.prUrl)}</a></div>`) : '')
         + ((card.subprojects || []).length ? formGroup('Subprojects', card.subprojects.map(s => `<div class="tb-editor-project tb-card-git">${escapeHtml(s.path)}: ${escapeHtml(s.gitBranch || '')}${s.baseBranch ? ' &larr; ' + escapeHtml(s.baseBranch) : ''}${s.prUrl ? ` · <a href="${escapeAttr(s.prUrl)}" target="_blank" rel="noopener">PR</a>` : ''}</div>`).join('')) : '')
-      : formGroup('Project', Projects.selectHtml('tb-project', lane));
+      : lane && TaskBoard.projectOf(lane) !== lane
+        ? formGroup('Project', `<div class="tb-editor-project">${escapeHtml(TaskBoard.laneName(lane))}</div>`)
+        : formGroup('Project', Projects.selectHtml('tb-project', lane));
     const editable = !card || card.column === 'todo';
     const ro = editable ? '' : ' readonly';
     const question = followUp && editable
@@ -1288,7 +1438,7 @@ const TaskBoard = {
     const body = question + projectField
       + formGroup('Title (optional)', `<input type="text" id="tb-title" value="${escapeAttr(card ? card.title : '')}"${ro}>`)
       + formGroup('Description / ticket number', `<textarea id="tb-notes" rows="8" placeholder="What Claude should do — this becomes your first message in the session"${ro}>${escapeHtml(card ? card.notes : '')}</textarea>`)
-      + `<div id="tb-skip">${TaskBoard.skipFieldHtml(card ? card.project : lane, card ? card.skip : [], editable)}</div>`
+      + `<div id="tb-skip">${TaskBoard.skipFieldHtml(card ? TaskBoard.laneOf(card) : lane, card ? card.skip : [], editable, editable || !!(card && card.finalized))}</div>`
       + postLinks
       + (card && card.run && card.run.commandFailed && card.run.output
         ? formGroup('Command output', `<pre class="tb-cmd-output">${escapeHtml(card.run.output)}</pre>`) : '');
@@ -1308,13 +1458,17 @@ const TaskBoard = {
     if (card && TaskBoard.canDelete(card)) {
       buttons.push({ label: 'Delete', danger: true, onClick: () => TaskBoard.confirmDelete(card.id) });
     }
-    if (card && card.finalized && TaskBoard.remoteStagesOf(card).length) {
-      buttons.push({ label: 'Run Post-Finalize workflow', primary: !card.worktree, busyLabel: 'Starting…', onClick: () => TaskBoard.land(card.id, 'remote') });
+    if (card && card.finalized && TaskBoard.laneRemoteStages(card).length) {
+      // Runs the Post-Finalize stages left unchecked in this window.
+      const remoteIds = TaskBoard.laneRemoteStages(card).map(s => s.id);
+      buttons.push({ label: 'Run Post-Finalize workflow', primary: !card.worktree, busyLabel: 'Starting…', onClick: () => TaskBoard.land(card.id, 'remote', {
+        skip: [...document.querySelectorAll('#tb-skip input:checked')].map(i => i.value).filter(v => remoteIds.includes(v))
+      }) });
     }
     if (card && card.finalized && card.worktree) {
       buttons.push({ label: 'Merge into ' + card.baseBranch, primary: true, busyLabel: 'Merging…', onClick: () => TaskBoard.land(card.id, 'merge') });
     }
-    if (editable) buttons.push({ label: card ? 'Save' : 'Add', primary: true, busyLabel: card ? 'Saving…' : 'Adding…', onClick: () => TaskBoard.save(card) });
+    if (editable) buttons.push({ label: card ? 'Save' : 'Add', primary: true, busyLabel: card ? 'Saving…' : 'Adding…', onClick: () => TaskBoard.save(card, lane) });
     const title = !card ? 'New ticket' : !editable ? 'Ticket' : question ? 'Follow up ticket' : 'Edit ticket';
     openModal({ title, width: 560, body, buttons });
     if (!card) {
@@ -1337,13 +1491,15 @@ const TaskBoard = {
     }
   },
 
-  async save(card) {
+  async save(card, lane) {
     const payload = {
       title: document.getElementById('tb-title').value,
       notes: document.getElementById('tb-notes').value,
       skip: [...document.querySelectorAll('#tb-skip input:checked')].map(i => i.value)
     };
-    if (!card) payload.project = document.getElementById('tb-project').value;
+    const select = document.getElementById('tb-project');
+    if (!card && select) payload.project = select.value;
+    else if (!card) Object.assign(payload, { project: TaskBoard.projectOf(lane), lane });
     try {
       if (card) await api('/api/task-board/cards/' + encodeURIComponent(card.id), { method: 'PUT', body: payload });
       else await api('/api/task-board/cards', { method: 'POST', body: payload });
@@ -1363,9 +1519,9 @@ const TaskBoard = {
   },
 
   /** A Finalize ticket waiting there: merge its branch into its base (action 'merge') or run the Post-Finalize workflow ('remote'). */
-  async land(id, action) {
+  async land(id, action, body) {
     try {
-      await api('/api/task-board/cards/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+      await api('/api/task-board/cards/' + encodeURIComponent(id) + '/' + action, body ? { method: 'POST', body } : { method: 'POST' });
     } catch (e) {
       toast(e.message, 'error');
       return false;
@@ -1501,7 +1657,7 @@ const TaskBoard = {
     TaskBoardFlow.prepare(TaskBoard._wf);
     TaskBoardFlow._zoom = 1;
     openModal({
-      title: 'Workflow — ' + decodeName(slug),
+      title: 'Workflow — ' + TaskBoard.laneName(slug),
       width: 1040,
       maximizable: true,
       headerHtml: TaskBoardFlow.helpIconHtml(),
@@ -1627,7 +1783,7 @@ const TaskBoard = {
     }
     TaskBoard._pf = { slug, available: data.available || [], remoteStages: JSON.parse(JSON.stringify(data.remoteStages || [])), remoteSessions: data.remoteSessions || 'shared', defaultShell: data.defaultShell };
     openModal({
-      title: 'Post-Finalize workflow — ' + decodeName(slug),
+      title: 'Post-Finalize workflow — ' + TaskBoard.laneName(slug),
       width: 760,
       body: '<div id="tb-pf"></div>',
       buttons: [{ label: 'Save', primary: true, busyLabel: 'Saving…', onClick: () => TaskBoard.savePostFinalize() }],
@@ -1801,7 +1957,7 @@ const TaskBoard = {
 
   /** What Export downloads and Import reads. Pure, for tests. */
   exportData(wf) {
-    return { name: decodeName(wf.slug), stages: wf.stages.map(({ id, title, type, ref, prompt, next, branches, pos }) => ({ id, title, type, ref, prompt, next, branches, pos })) };
+    return { name: TaskBoard.laneName(wf.slug), stages: wf.stages.map(({ id, title, type, ref, prompt, next, branches, pos }) => ({ id, title, type, ref, prompt, next, branches, pos })) };
   },
 
   wfExport() {
@@ -1894,20 +2050,20 @@ const TaskBoard = {
     TaskBoard.load();
   },
 
+  /** Add a lane for any project; one that has a lane already gets another, numbered "#2", "#3"… */
   openAddLane() {
-    const taken = Object.keys(TaskBoard.board.projects || {});
-    const free = slug => !taken.includes(slug) && !slug.includes('--claude-worktrees-');
-    if (!(Projects.data || []).some(p => free(p.slug))) {
-      toast('Every project already has a lane', 'error');
+    const allowed = slug => !slug.includes('--claude-worktrees-');
+    if (!(Projects.data || []).some(p => allowed(p.slug))) {
+      toast('No projects found', 'error');
       return;
     }
     openModal({
       title: 'Add project lane',
-      body: formGroup('Project', Projects.selectHtml('tb-lane-project', null, { filter: free })),
+      body: formGroup('Project', Projects.selectHtml('tb-lane-project', null, { filter: allowed })),
       buttons: [{ label: 'Add', primary: true, busyLabel: 'Adding…', onClick: async () => {
         const slug = document.getElementById('tb-lane-project').value;
         try {
-          await api('/api/task-board/lanes/' + encodeURIComponent(slug), { method: 'PUT', body: {} });
+          await api('/api/task-board/lanes', { method: 'POST', body: { project: slug } });
         } catch (e) {
           toast(e.message, 'error');
           return false;
@@ -1928,7 +2084,7 @@ const TaskBoard = {
   },
 
   onDragStart(e) {
-    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
+    TaskBoard.hideUnpinned();
     const el = e.target.closest(TaskBoard.CARD_SEL);
     TaskBoard._drag = el ? TaskBoard.findCard(el.dataset.id) : null;
     if (!TaskBoard._drag) return;
@@ -1947,7 +2103,7 @@ const TaskBoard = {
   dropAllowed(col) {
     const card = TaskBoard._drag;
     // Radar legend rows span projects and carry no lane
-    return !!card && (!col.dataset.lane || card.project === col.dataset.lane) && TaskBoard.canMove(card, col.dataset.column);
+    return !!card && (!col.dataset.lane || TaskBoard.laneOf(card) === col.dataset.lane) && TaskBoard.canMove(card, col.dataset.column);
   },
 
   onDragOver(e) {
@@ -1966,7 +2122,7 @@ const TaskBoard = {
   dropIndex(col, clientY) {
     const drag = TaskBoard._drag;
     const cards = Array.from(col.querySelectorAll(TaskBoard.CARD_SEL)).filter(c => !drag
-      || (c.dataset.id !== drag.id && (TaskBoard.findCard(c.dataset.id) || {}).project === drag.project));
+      || (c.dataset.id !== drag.id && TaskBoard.laneOf(TaskBoard.findCard(c.dataset.id) || {}) === TaskBoard.laneOf(drag)));
     const i = cards.findIndex(c => { const r = c.getBoundingClientRect(); return clientY < r.top + r.height / 2; });
     return i === -1 ? cards.length : i;
   },

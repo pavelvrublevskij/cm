@@ -1175,11 +1175,14 @@ function previewEnv({ cards, api }) {
     },
     SessionQuestions: { held: [], applied: [], setHeld(url, list) { this.held.push([url, list]); }, apply(root, url, can) { this.applied.push([url, can]); } },
     toast: () => {},
+    ActiveSessionsBar: { _sessions: [], _render() {}, _renderSidebar() {} },
     api: (url, opts) => (url.endsWith('/input-state') || url.endsWith('/input') ? Promise.resolve({ state: 'none' }) : api(url, opts))
   });
   TaskBoard.board = { cards, projects: {} };
   TaskBoard._drag = null;
   TaskBoard._preview = { id: null };
+  TaskBoard._pinned = [];
+  TaskBoard._sessionTickets = {};
   return { timers, intervals, appended };
 }
 
@@ -1441,11 +1444,12 @@ test('a pinned preview stays after leaving, re-renders, other cards, dragging an
   context.document.querySelectorAll = () => [];
   TaskBoard.setView('radar');
   TaskBoard.render = render;
-  assert.strictEqual(TaskBoard._preview.id, 'a');
+  const p = TaskBoard._pinned[0];
+  assert.strictEqual(p.id, 'a', 'set aside by the hover on b');
   assert.ok(!el.removed);
   el.onclick({ target: { closest: () => null } });
-  assert.strictEqual(TaskBoard._preview.pinned, true, 'a click elsewhere in the preview keeps the pin');
-  TaskBoard.togglePin();
+  assert.strictEqual(p.pinned, true, 'a click elsewhere in the preview keeps the pin');
+  el.onclick({ target: { closest: s => (s === '.tb-preview-pin' ? {} : null) } });
   assert.strictEqual(el.pin.attrs['aria-pressed'], 'false');
   assert.ok(el.removed, 'unpinned with the pointer outside: closed');
   assert.strictEqual(TaskBoard._preview.id, null);
@@ -1581,22 +1585,133 @@ test('new ticket and add lane use the shared project select', () => {
   const [id, , { filter }] = calls[1];
   assert.strictEqual(id, 'tb-lane-project');
   assert.ok(filter('C--work-new'));
-  assert.ok(!filter('C--work-zeta'));
+  assert.ok(filter('C--work-zeta'), 'a project with a lane can get another one');
   assert.ok(!filter('C--work-new--claude-worktrees-wt1'));
 });
 
-test('add lane says so when every project already has one', () => {
+test('add lane offers a project that has a lane already and posts it to the lanes endpoint', async () => {
+  const calls = [];
+  let modal = null;
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    toast: () => {},
+    document: { getElementById: () => ({ value: 'C--work-zeta' }) },
+    api: async (url, opts) => { calls.push([url, opts]); return {}; },
+    Projects: { data: [{ slug: 'C--work-zeta' }], selectHtml: () => '' }
+  });
+  TaskBoard.board = BOARD;
+  const load = TaskBoard.load;
+  TaskBoard.load = async () => {};
+  try {
+    TaskBoard.openAddLane();
+    await modal.buttons[0].onClick();
+  } finally {
+    TaskBoard.load = load;
+  }
+  assert.deepStrictEqual(plain(calls), [['/api/task-board/lanes', { method: 'POST', body: { project: 'C--work-zeta' } }]]);
+});
+
+test('add lane says so when there are no projects', () => {
   const toasts = [];
   let modal = null;
   Object.assign(context, {
     openModal: m => { modal = m; },
     toast: (...a) => toasts.push(a),
-    Projects: { data: [{ slug: 'C--work-zeta' }, { slug: 'C--work-new--claude-worktrees-wt1' }], selectHtml: () => '' }
+    Projects: { data: [{ slug: 'C--work-new--claude-worktrees-wt1' }], selectHtml: () => '' }
   });
   TaskBoard.board = BOARD;
   TaskBoard.openAddLane();
   assert.strictEqual(modal, null);
-  assert.strictEqual(toasts[0][0], 'Every project already has a lane');
+  assert.strictEqual(toasts[0][0], 'No projects found');
+});
+
+const TWO_LANES = {
+  projects: {
+    'C--work-zeta': { parallel: false, stages: [{ id: 'plan', title: 'Plan' }] },
+    'C--work-zeta~2': { parallel: true, stages: [{ id: 'fix', title: 'Fix' }, { id: 'test', title: 'Test' }] }
+  },
+  projectBranches: { 'C--work-zeta': 'main', 'C--work-zeta~2': 'main' },
+  cards: [
+    { id: 'a', title: 'First lane', notes: '', project: 'C--work-zeta', column: 'todo' },
+    { id: 'b', title: 'Second lane', notes: '', project: 'C--work-zeta', lane: 'C--work-zeta~2', column: 'fix' }
+  ]
+};
+
+test('another lane of the same project is named "#n" and maps back to its project', () => {
+  assert.strictEqual(TaskBoard.projectOf('C--work-zeta~2'), 'C--work-zeta');
+  assert.strictEqual(TaskBoard.projectOf('C--work-zeta'), 'C--work-zeta');
+  assert.strictEqual(TaskBoard.laneName('C--work-zeta~2'), 'work/zeta #2');
+  assert.strictEqual(TaskBoard.laneName('C--work-zeta'), 'work/zeta');
+  assert.strictEqual(TaskBoard.laneOf(TWO_LANES.cards[1]), 'C--work-zeta~2');
+  assert.strictEqual(TaskBoard.laneOf(TWO_LANES.cards[0]), 'C--work-zeta');
+  assert.deepStrictEqual(Array.from(TaskBoard.laneKeys(TWO_LANES)), ['C--work-zeta', 'C--work-zeta~2']);
+});
+
+test('two lanes of one project each show their own workflow and tickets', () => {
+  const html = TaskBoard.html(TWO_LANES, []);
+  const lanes = html.split('<section class="tb-lane"').slice(1);
+  assert.strictEqual(lanes.length, 2);
+  assert.match(lanes[0], /tb-lane-name">work\/zeta</);
+  assert.match(lanes[0], /First lane/);
+  assert.ok(!lanes[0].includes('Second lane'));
+  assert.ok(!lanes[0].includes('>Fix '));
+  assert.match(lanes[1], /tb-lane-name">work\/zeta #2</);
+  assert.match(lanes[1], /Second lane/);
+  assert.ok(!lanes[1].includes('First lane'));
+  assert.match(lanes[1], /Fix <span class="tb-col-count">1</);
+  assert.match(lanes[1], /TaskBoard.openWorkflow\('C--work-zeta~2'\)/);
+  assert.match(lanes[1], /Sessions.newSessionOS\('C--work-zeta'\)/);
+  assert.match(html, />work\/zeta #2<\/button>/, 'the lane has its own chip');
+});
+
+test('lanes of a project sort by number, #10 after #9', () => {
+  const projects = {};
+  ['', '~10', '~2', '~9'].forEach(k => { projects['C--work-zeta' + k] = {}; });
+  assert.deepStrictEqual(Array.from(TaskBoard.laneKeys({ projects })), ['C--work-zeta', 'C--work-zeta~2', 'C--work-zeta~9', 'C--work-zeta~10']);
+});
+
+test('an empty first lane can be removed only after the project\'s other lanes', () => {
+  const board = { projects: { 'C--work-zeta': {}, 'C--work-zeta~2': {} }, cards: [] };
+  let html = TaskBoard.html(board, []);
+  assert.ok(!html.includes("TaskBoard.removeLane('C--work-zeta')"));
+  assert.match(html, /TaskBoard.removeLane\('C--work-zeta~2'\)/);
+  html = TaskBoard.html({ projects: { 'C--work-zeta': {} }, cards: [] }, []);
+  assert.match(html, /TaskBoard.removeLane\('C--work-zeta'\)/);
+});
+
+test('a ticket running in one lane blocks switching branch in every lane of the project', () => {
+  const html = TaskBoard.html(TWO_LANES, []);
+  const lanes = html.split('<section class="tb-lane"').slice(1);
+  lanes.forEach(l => assert.match(l, /tb-lane-git"[^>]*disabled/));
+});
+
+test('a new ticket from another lane of a project is added to that lane', async () => {
+  const calls = [];
+  let modal = null;
+  const fields = { 'tb-title': { value: 'T' }, 'tb-notes': { value: 'N' } };
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    setTimeout: () => {},
+    toast: () => {},
+    document: { getElementById: id => fields[id] || null, querySelectorAll: () => [] },
+    api: async (url, opts) => { calls.push([url, opts]); return {}; },
+    Projects: { data: [{ slug: 'C--work-zeta' }], selectHtml: id => `<select id="${id}"></select>` }
+  });
+  TaskBoard.board = TWO_LANES;
+  const load = TaskBoard.load;
+  TaskBoard.load = async () => {};
+  try {
+    TaskBoard.openEditor(null, 'C--work-zeta~2');
+    assert.doesNotMatch(modal.body, /<select/);
+    assert.match(modal.body, /work\/zeta #2/);
+    assert.match(modal.body, /Fix/);
+    await modal.buttons[modal.buttons.length - 1].onClick();
+  } finally {
+    TaskBoard.load = load;
+  }
+  assert.deepStrictEqual(plain(calls), [['/api/task-board/cards', { method: 'POST', body: { title: 'T', notes: 'N', skip: [], project: 'C--work-zeta', lane: 'C--work-zeta~2' } }]]);
 });
 
 test('the preview message box sends to the ticket session, also while Claude works; Shift+Enter does not send', async () => {
@@ -2115,6 +2230,28 @@ test('the Post-Finalize stages are columns between Finalize and Done, showing wh
   assert.match(colCards(TaskBoard.laneHtml(POST_BOARD, 'p', true), 'Post-Finalize'), /data-id="r"/);
 });
 
+test('a ticket skipping a Post-Finalize stage shows in the column of the stage it runs', () => {
+  const board = Object.assign({}, POST_BOARD, { cards: [
+    { id: 'r', project: 'p', column: 'finalize', remoteStage: 0, skip: ['s-r1'], title: 'Running', run: { status: 'running' } }
+  ] });
+  const html = TaskBoard.laneHtml(board, 'p');
+  assert.doesNotMatch(colCards(html, 'Push'), /data-id="/);
+  assert.match(colCards(html, 'PR'), /data-id="r"/);
+});
+
+test('a ticket skipping every Post-Finalize stage offers no Post-Finalize run', () => {
+  const saved = TaskBoard.board;
+  try {
+    TaskBoard.board = POST_BOARD;
+    const card = { project: 'p', worktree: 'cm-1', skip: ['s-r1', 's-r2'] };
+    assert.deepStrictEqual(TaskBoard.remoteStagesOf(card), []);
+    assert.strictEqual(TaskBoard.finalizedLabel(card), 'merge');
+    assert.deepStrictEqual(TaskBoard.remoteStagesOf({ project: 'p', skip: ['s-r1'] }).map(s => s.id), ['s-r2']);
+  } finally {
+    TaskBoard.board = saved;
+  }
+});
+
 test('a Pipeline lane without main stages offers Set up, even when it has Post-Finalize stages', () => {
   const board = { projects: { p: { stages: [], remoteStages: [{ id: 's-r1', title: 'Push' }] } }, cards: [] };
   assert.match(TaskBoard.pipelineLaneHtml(board, 'p'), /No workflow yet/);
@@ -2202,6 +2339,15 @@ test('Pipeline and Radar show the Post-Finalize stages as stations after Finaliz
   assert.deepStrictEqual([has('Finalize'), has('Push'), has('PR')], [['w'], [], ['r']]);
 });
 
+test('Radar puts a ticket skipping a Post-Finalize stage on the ring of the stage it runs', () => {
+  const board = Object.assign({}, POST_BOARD, { cards: [
+    { id: 'r', project: 'p', column: 'finalize', remoteStage: 0, skip: ['s-r1'], title: 'Running', run: { status: 'running' } }
+  ] });
+  const radar = TaskBoard.radarStations(board, ['p']);
+  const has = title => board.cards.filter(radar.find(s => s.title === title).has).map(c => c.id);
+  assert.deepStrictEqual([has('Push'), has('PR')], [[], ['r']]);
+});
+
 test('a skill stage whose skill only the user can run warns in the stage panel and the remote list', () => {
   const available = [{ kind: 'skill', name: 'qa-note', source: 'project', modelInvocable: false }, { kind: 'skill', name: 'plans', source: 'project', modelInvocable: true }];
   const stage = { id: 's-a', title: 'QA', type: 'skill', ref: 'qa-note', prompt: '' };
@@ -2239,7 +2385,172 @@ test('a card names the stages it skips; the editor lists the lane stages to skip
     assert.match(field, /value="s-b" checked> Plan &lt;x&gt;/);
     assert.match(TaskBoard.skipFieldHtml('p', [], false), /value="s-a" disabled>/);
     assert.strictEqual(TaskBoard.skipFieldHtml('none', [], true), '');
+    assert.doesNotMatch(field, /Skip Post-Finalize stages/);
+    TaskBoard.board.projects.p.remoteStages = [{ id: 's-r1', title: 'Push' }];
+    const post = TaskBoard.skipFieldHtml('p', ['s-r1'], true);
+    assert.match(post, /Skip Post-Finalize stages[\s\S]*value="s-r1" checked> Push/);
+    const waiting = TaskBoard.skipFieldHtml('p', [], false, true);
+    assert.match(waiting, /value="s-a" disabled>/, 'in Finalize the workflow stages stay read-only');
+    assert.match(waiting, /value="s-r1"> Push/, 'the Post-Finalize ones can still be picked');
+    assert.match(TaskBoard.cardHtml(Object.assign({}, card, { skip: ['s-b', 's-r1'] }), null, false), /title="Skips: Plan &lt;x&gt;, Push">Skips 2 stages</);
   } finally {
     TaskBoard.board = saved;
   }
+});
+
+test('several previews stay pinned at once: a pinned one no longer blocks hovering another, and the same ticket opens once', async () => {
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1' }, { id: 'b', project: 'p', sessionId: 's2' }, { id: 'c', project: 'p', sessionId: 's3' }],
+    api: async () => ({ total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  const pinClick = { target: { closest: s => (s === '.tb-preview-pin' ? {} : null) } };
+  TaskBoard.hoverCard('a');
+  await timers[timers.length - 1].fn();
+  appended[0].onclick(pinClick);
+  TaskBoard.hoverCard('b');
+  await timers[timers.length - 1].fn();
+  appended[1].onclick(pinClick);
+  TaskBoard.hoverCard('c');
+  await timers[timers.length - 1].fn();
+  assert.strictEqual(appended.length, 3);
+  assert.deepStrictEqual(TaskBoard._pinned.map(p => p.id), ['a', 'b']);
+  assert.strictEqual(TaskBoard._preview.id, 'c');
+  assert.ok(!appended[0].removed && !appended[1].removed);
+  const before = timers.length;
+  TaskBoard.leavePreview();
+  timers[timers.length - 1].fn(); // grace over: c closes, the pinned ones stay
+  assert.ok(appended[2].removed);
+  TaskBoard.hoverCard('a');
+  assert.strictEqual(timers.length, before + 1, 'a pinned ticket gets no second preview');
+  appended[0].onclick(pinClick); // unpinned with the pointer outside: only a closes
+  assert.ok(appended[0].removed);
+  assert.ok(!appended[1].removed);
+  assert.deepStrictEqual(TaskBoard._pinned.map(p => p.id), ['b']);
+  TaskBoard.hidePreview(TaskBoard._pinned[0]);
+  assert.deepStrictEqual(TaskBoard._pinned, []);
+});
+
+test('a pinned preview set aside by another hover still fills its conversation', async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1' }, { id: 'b', project: 'p', sessionId: 's2' }],
+    api: async url => { if (url.includes('/s1?')) await gate; return { total: 1, messages: [{ text: url.includes('/s1?') ? 'from a' : 'from b' }] }; }
+  });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('a');
+  const shown = timers[0].fn();
+  TaskBoard.togglePin();
+  TaskBoard.hoverCard('b');
+  release();
+  await shown;
+  assert.strictEqual(appended[0].list.innerHTML, '<msg>from a</msg>');
+  TaskBoard.hidePreview(TaskBoard._pinned[0]);
+});
+
+test('opening a ticket closes its own previews, while other pinned ones stay; a view switch keeps pinned ones', async () => {
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1', column: 'todo' }, { id: 'b', project: 'p', sessionId: 's2', column: 'todo' }],
+    api: async () => ({ total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  TaskBoard.hoverCard('a');
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.hoverCard('b');
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.hideUnpinned();
+  assert.ok(!appended[0].removed && !appended[1].removed);
+  const openEditor = TaskBoard.openEditor;
+  TaskBoard.openEditor = () => {};
+  TaskBoard.openCard('a');
+  TaskBoard.openEditor = openEditor;
+  assert.ok(appended[0].removed);
+  assert.ok(!appended[1].removed);
+  TaskBoard.hidePreview();
+});
+
+test('hovering an active sessions bar pill previews its session above the bar: its ticket, else its title and branch', async () => {
+  const calls = [];
+  const { timers, appended } = previewEnv({
+    cards: [{ id: 'a', project: 'p', sessionId: 's1', title: 'Ticket' }],
+    api: async url => { calls.push(url); return { total: 0, messages: [] }; }
+  });
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain <s>', lastGitBranch: 'main' }];
+  const pill = { isConnected: true, dataset: { asbSession: 's5', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) };
+  TaskBoard.hoverSession('C--x', 's5', pill);
+  assert.strictEqual(TaskBoard._preview.id, 'session:s5');
+  await timers[timers.length - 1].fn();
+  assert.match(appended[0].innerHTML, /Plain &lt;s&gt;/);
+  assert.match(appended[0].innerHTML, /Branch: main/);
+  assert.ok(calls.some(u => u.startsWith('/api/projects/C--x/sessions/s5?')));
+  assert.deepStrictEqual([appended[0].style.left, appended[0].style.top], ['100px', '372px'], '860 - 8 - 480');
+  TaskBoard.hidePreview();
+  TaskBoard.hoverSession('C--p', 's1', { isConnected: true, dataset: { asbSession: 's1', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 0, bottom: 30, left: 1500, right: 1590 }) });
+  assert.strictEqual(TaskBoard._preview.id, 'a', 'a ticket session previews its ticket');
+  await timers[timers.length - 1].fn();
+  assert.deepStrictEqual([appended[1].style.left, appended[1].style.top], ['1072px', '38px'], 'bar at the top: below it, inside the window');
+  TaskBoard.hidePreview();
+});
+
+test('a pinned session preview closes once its session leaves the active sessions bar', async () => {
+  const { timers, appended } = previewEnv({ cards: [], api: async () => ({ total: 0, messages: [] }) });
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain' }];
+  TaskBoard.hoverSession('C--x', 's5', { isConnected: true, dataset: { asbSession: 's5', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) });
+  await timers[timers.length - 1].fn();
+  TaskBoard.togglePin();
+  TaskBoard.checkPreview();
+  assert.ok(!appended[0].removed);
+  context.ActiveSessionsBar._sessions = [];
+  TaskBoard.checkPreview();
+  assert.ok(appended[0].removed);
+});
+
+test('a pill of a ticket session previews its ticket though the board was never loaded, so the ticket card gets no second preview', async () => {
+  const ticket = { id: 'a', project: 'p', sessionSlug: 'C--x', sessionId: 's5', title: 'Ticket' };
+  const { timers, appended } = previewEnv({
+    cards: [],
+    api: async url => (url === '/api/task-board/session/s5' ? { card: ticket } : { total: 0, messages: [] })
+  });
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain' }];
+  TaskBoard.hoverSession('C--x', 's5', { isConnected: true, dataset: { asbSession: 's5', asbKind: 'os' }, getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) });
+  assert.strictEqual(TaskBoard._preview.id, 'session:s5', 'unknown at first');
+  await new Promise(r => setImmediate(r));
+  assert.strictEqual(TaskBoard._preview.id, 'a', 'switched to the ticket while pending');
+  await timers[timers.length - 1].fn();
+  assert.match(appended[0].innerHTML, /Ticket/);
+  TaskBoard.togglePin();
+  const before = timers.length;
+  TaskBoard.hoverCard('a');
+  assert.strictEqual(timers.length, before);
+  TaskBoard.checkPreview();
+  assert.ok(!appended[0].removed, 'a pinned ticket preview known only from the lookup stays');
+  TaskBoard.hidePreview();
+});
+
+test('a bar preview finds its own pill again after a redraw, also when the session has several pills', async () => {
+  const { timers } = previewEnv({ cards: [], api: async () => ({ total: 0, messages: [] }) });
+  const asked = [];
+  context.document.elementFromPoint = () => null;
+  context.ActiveSessionsBar._sessions = [{ slug: 'C--x', sessionId: 's5', title: 'Plain' }];
+  context.document.querySelector = sel => { asked.push(sel); return { getBoundingClientRect: () => ({ top: 860, bottom: 890, left: 100, right: 220 }) }; };
+  TaskBoard.hoverSession('C--x', 's5', { isConnected: false, dataset: { asbSession: 's5', asbKind: 'readonly', asbInstance: 'i2' } });
+  await timers[timers.length - 1].fn();
+  assert.deepStrictEqual(asked, ['.asb-pill[data-asb-session="s5"][data-asb-kind="readonly"][data-asb-instance="i2"]']);
+  assert.strictEqual(TaskBoard.pillSelector({ dataset: { asbSession: 's5', asbKind: 'os' } }), '.asb-pill[data-asb-session="s5"][data-asb-kind="os"]:not([data-asb-instance])');
+  TaskBoard.hidePreview();
+});
+
+test('a bar preview taller than the room above the pill stays inside the window', () => {
+  context.window = { innerWidth: 1600, innerHeight: 500 };
+  const el = { style: {}, offsetWidth: 520, offsetHeight: 480 };
+  TaskBoard.placePreviewOverBar(el, { top: 470, bottom: 495, left: 100, right: 200 });
+  assert.strictEqual(el.style.top, '8px');
+  TaskBoard.placePreviewOverBar(el, { top: 0, bottom: 30, left: 100, right: 200 });
+  assert.strictEqual(el.style.top, '12px', 'bar at the top: 500 - 480 - 8 caps the 38px below it');
 });

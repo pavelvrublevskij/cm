@@ -1,3 +1,17 @@
+## v2.2.0
+
+### Features
+
+- **More lanes per project** — Add project lane can add a project again as "Project #2", with its own workflow.
+- **Skip Post-Finalize stages** — pick the Post-Finalize stages a ticket skips, also in the Finalize window; skipping all of them sends it from Finalize straight to Done (or merge only).
+- **Several pinned previews** — more than one ticket preview can be pinned at once; active sessions bar pills show the hover preview too.
+
+### Fixes
+
+- **Browser terminal on macOS/Linux** — project paths are decoded correctly, so sessions open in the right folder (PR #33).
+- **CodeQL fix** — task board lane ids are checked against prototype pollution.
+- **Dependency updates** — security fixes for proxy-addr, body-parser, form-data, js-yaml, ws and qs.
+
 ## v2.1.0
 
 ### Features
