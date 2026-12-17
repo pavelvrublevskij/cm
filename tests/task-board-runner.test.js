@@ -1785,6 +1785,46 @@ test('removing the remote stages sends tickets without a worktree waiting for th
   assert.deepStrictEqual([c.column, c.finalized, c.run.message], ['done', false, 'Post-Finalize stages removed']);
 });
 
+/** A ticket of the plain (no git) lane that skips the given stages, through its one stage and Finalize. */
+async function skippingTicketToFinalize(skip) {
+  const card = (await request(app).post('/api/task-board/cards').send({ project: SLUG, notes: 'ticket', skip })).body.card;
+  await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'ready' });
+  await hook(0, 'SessionStart', { sessionId: SID });
+  await hook(0, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  await finalizeDone(0);
+  return cardOf(card.id);
+}
+
+test('a ticket skipping a Post-Finalize stage runs only the others', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  const card = await skippingTicketToFinalize([saved.remoteStages[0].id]);
+  assert.deepStrictEqual([card.column, card.finalized], ['finalize', true]);
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.deepStrictEqual([res.status, res.body.card.run.message], [200, 'Post-Finalize 1/1: Notify']);
+  await hook(1, 'SessionStart', { sessionId: POST_SID });
+  assert.match(pasted(spawned[1].entry)[0], /^\[Task Board · Post-Finalize stage 1\/1: Notify\]/);
+  await hook(1, 'Stop', { lastAssistantMessage: 'CM-STAGE: done' });
+  const done = await cardOf(card.id);
+  assert.deepStrictEqual([done.column, done.run.message], ['done', 'Post-Finalize workflow finished']);
+});
+
+test('a ticket skipping every Post-Finalize stage goes straight to Done', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await skippingTicketToFinalize([saved.remoteStages[0].id]);
+  assert.strictEqual(card.column, 'done');
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'this project has no Post-Finalize workflow']);
+});
+
+test('removing the Post-Finalize stages a waiting ticket does not skip sends it to Done', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  const card = await skippingTicketToFinalize([saved.remoteStages[0].id]);
+  assert.strictEqual(card.column, 'finalize');
+  await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: saved.stages, remoteStages: saved.remoteStages.slice(0, 1) });
+  const c = await cardOf(card.id);
+  assert.deepStrictEqual([c.column, c.finalized], ['done', false]);
+});
+
 /** Without auto-submit: claude sends only what the test submits. */
 function manualDriver() {
   runner._reset();

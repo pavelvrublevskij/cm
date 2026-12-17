@@ -149,10 +149,15 @@ const TaskBoard = {
    * The closed mark (with why, on hover), the countdown of a ticket waiting in Ready, or the live
    * run status of a ticket in the workflow.
    */
-  /** The lane's Post-Finalize (remote) stages, run by hand on a ticket waiting in Finalize. */
-  remoteStagesOf(card) {
-    const lane = ((TaskBoard.board || {}).projects || {})[card.project];
-    return (lane && lane.remoteStages) || [];
+  /** The lane's Post-Finalize (remote) stages this ticket runs (not the ones it skips), run by hand on a ticket waiting in Finalize. */
+  remoteStagesOf(card, board = TaskBoard.board) {
+    const lane = ((board || {}).projects || {})[card.project];
+    return ((lane && lane.remoteStages) || []).filter(s => !(card.skip || []).includes(s.id));
+  },
+
+  /** The Post-Finalize stage a ticket runs now (card.remoteStage counts only the stages it runs), or undefined. */
+  postStageOf(card, board = TaskBoard.board) {
+    return TaskBoard.inPost(card) ? TaskBoard.remoteStagesOf(card, board)[card.remoteStage] : undefined;
   },
 
   /** A ticket running one of its lane's Post-Finalize stages (card.remoteStage is that stage's index). */
@@ -165,7 +170,7 @@ const TaskBoard = {
     const list = ((board.projects || {})[key] || {}).remoteStages || [];
     return list.map((s, i) => ({
       id: 'post:' + i, title: s.title || s.id, post: true,
-      has: c => c.project === key && TaskBoard.inPost(c) && c.remoteStage === i
+      has: c => c.project === key && (TaskBoard.postStageOf(c, board) || {}).id === s.id
     }));
   },
 
@@ -961,19 +966,20 @@ const TaskBoard = {
 
   /** The lane's stages this ticket skips, as a small tag naming them. */
   skipHtml(card) {
-    const stages = ((TaskBoard.board.projects || {})[card.project] || {}).stages || [];
+    const lane = (TaskBoard.board.projects || {})[card.project] || {};
+    const stages = (lane.stages || []).concat(lane.remoteStages || []);
     const names = stages.filter(s => (card.skip || []).includes(s.id)).map(s => s.title);
     if (!names.length) return '';
     return `<div class="tb-card-skip" title="${escapeAttr('Skips: ' + names.join(', '))}">Skips ${names.length} stage${names.length === 1 ? '' : 's'}</div>`;
   },
 
-  /** Checkboxes for the stages of the project's lane the ticket skips; read-only outside ToDo. */
+  /** Checkboxes for the stages and Post-Finalize stages of the project's lane the ticket skips; read-only outside ToDo. */
   skipFieldHtml(project, skip, editable) {
-    const stages = ((TaskBoard.board.projects || {})[project] || {}).stages || [];
-    if (!stages.length) return '';
+    const lane = (TaskBoard.board.projects || {})[project] || {};
     const dis = editable ? '' : ' disabled';
-    return formGroup('Skip stages', `<div class="tb-skip-list">${stages.map(s =>
-      `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${dis}> ${escapeHtml(s.title)}</label>`).join('')}</div>`);
+    const group = (label, stages) => stages.length ? formGroup(label, `<div class="tb-skip-list">${stages.map(s =>
+      `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${dis}> ${escapeHtml(s.title)}</label>`).join('')}</div>`) : '';
+    return group('Skip stages', lane.stages || []) + group('Skip Post-Finalize stages', lane.remoteStages || []);
   },
 
   /** Time since an ISO date: "<1m", "12m" or "1h 5m". */
@@ -1287,7 +1293,7 @@ const TaskBoard = {
       const titles = new Set(keys.filter(k => postOf(k)[i]).map(k => postOf(k)[i].title || postOf(k)[i].id));
       return {
         id: '', title: titles.size === 1 ? Array.from(titles)[0] : `Post-Finalize ${i + 1}`, stage: true, post: true,
-        has: c => TaskBoard.inPost(c) && c.remoteStage === i
+        has: c => TaskBoard.inPost(c) && !!postOf(c.project)[i] && (TaskBoard.postStageOf(c, board) || {}).id === postOf(c.project)[i].id
       };
     });
     const finalize = Object.assign(fixed('finalize'), { has: c => c.column === 'finalize' && !TaskBoard.inPost(c) });
@@ -1332,7 +1338,7 @@ const TaskBoard = {
       </svg>`;
     const stageName = c => {
       const lane = (board.projects || {})[c.project] || {};
-      const st = TaskBoard.inPost(c) ? (lane.remoteStages || [])[c.remoteStage] : (lane.stages || []).find(x => x.id === c.column);
+      const st = TaskBoard.inPost(c) ? TaskBoard.postStageOf(c, board) : (lane.stages || []).find(x => x.id === c.column);
       return st ? st.title || st.id : '';
     };
     const legend = stations.map(s => {
