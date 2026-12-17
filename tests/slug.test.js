@@ -40,6 +40,18 @@ test('decodeSlug still resolves dots in directory names', () => {
   assert.strictEqual(path.resolve(resolved), path.resolve(projectDir));
 });
 
+test('decodeSlug resolves real macOS/Linux slugs, which keep the root slash as a leading dash', { skip: process.platform === 'win32' }, () => {
+  // Claude Code turns /Users/first.last/Documents/my-project into -Users-first-last-Documents-my-project.
+  const root = mkTmpRoot('leading-dash');
+  const projectDir = path.join(root, 'first.last', 'Documents', 'my-project');
+  fs.mkdirSync(projectDir, { recursive: true });
+  const slug = path.resolve(projectDir).replace(/[/._]/g, '-');
+  assert.ok(slug.startsWith('-'));
+
+  assert.strictEqual(path.resolve(decodeSlug(slug)), path.resolve(projectDir));
+  assert.strictEqual(path.resolve(sessionDir(slug)), path.resolve(projectDir));
+});
+
 test('decodeSlug prefers the longest matching sibling when one directory name prefixes another', () => {
   // The default git-worktree naming convention is "<repo>-<branch>", so "main-repo" and
   // "main-repo-hotfix" commonly exist side by side. A greedy-shortest match would commit to
