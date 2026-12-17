@@ -1585,22 +1585,133 @@ test('new ticket and add lane use the shared project select', () => {
   const [id, , { filter }] = calls[1];
   assert.strictEqual(id, 'tb-lane-project');
   assert.ok(filter('C--work-new'));
-  assert.ok(!filter('C--work-zeta'));
+  assert.ok(filter('C--work-zeta'), 'a project with a lane can get another one');
   assert.ok(!filter('C--work-new--claude-worktrees-wt1'));
 });
 
-test('add lane says so when every project already has one', () => {
+test('add lane offers a project that has a lane already and posts it to the lanes endpoint', async () => {
+  const calls = [];
+  let modal = null;
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    toast: () => {},
+    document: { getElementById: () => ({ value: 'C--work-zeta' }) },
+    api: async (url, opts) => { calls.push([url, opts]); return {}; },
+    Projects: { data: [{ slug: 'C--work-zeta' }], selectHtml: () => '' }
+  });
+  TaskBoard.board = BOARD;
+  const load = TaskBoard.load;
+  TaskBoard.load = async () => {};
+  try {
+    TaskBoard.openAddLane();
+    await modal.buttons[0].onClick();
+  } finally {
+    TaskBoard.load = load;
+  }
+  assert.deepStrictEqual(plain(calls), [['/api/task-board/lanes', { method: 'POST', body: { project: 'C--work-zeta' } }]]);
+});
+
+test('add lane says so when there are no projects', () => {
   const toasts = [];
   let modal = null;
   Object.assign(context, {
     openModal: m => { modal = m; },
     toast: (...a) => toasts.push(a),
-    Projects: { data: [{ slug: 'C--work-zeta' }, { slug: 'C--work-new--claude-worktrees-wt1' }], selectHtml: () => '' }
+    Projects: { data: [{ slug: 'C--work-new--claude-worktrees-wt1' }], selectHtml: () => '' }
   });
   TaskBoard.board = BOARD;
   TaskBoard.openAddLane();
   assert.strictEqual(modal, null);
-  assert.strictEqual(toasts[0][0], 'Every project already has a lane');
+  assert.strictEqual(toasts[0][0], 'No projects found');
+});
+
+const TWO_LANES = {
+  projects: {
+    'C--work-zeta': { parallel: false, stages: [{ id: 'plan', title: 'Plan' }] },
+    'C--work-zeta~2': { parallel: true, stages: [{ id: 'fix', title: 'Fix' }, { id: 'test', title: 'Test' }] }
+  },
+  projectBranches: { 'C--work-zeta': 'main', 'C--work-zeta~2': 'main' },
+  cards: [
+    { id: 'a', title: 'First lane', notes: '', project: 'C--work-zeta', column: 'todo' },
+    { id: 'b', title: 'Second lane', notes: '', project: 'C--work-zeta', lane: 'C--work-zeta~2', column: 'fix' }
+  ]
+};
+
+test('another lane of the same project is named "#n" and maps back to its project', () => {
+  assert.strictEqual(TaskBoard.projectOf('C--work-zeta~2'), 'C--work-zeta');
+  assert.strictEqual(TaskBoard.projectOf('C--work-zeta'), 'C--work-zeta');
+  assert.strictEqual(TaskBoard.laneName('C--work-zeta~2'), 'work/zeta #2');
+  assert.strictEqual(TaskBoard.laneName('C--work-zeta'), 'work/zeta');
+  assert.strictEqual(TaskBoard.laneOf(TWO_LANES.cards[1]), 'C--work-zeta~2');
+  assert.strictEqual(TaskBoard.laneOf(TWO_LANES.cards[0]), 'C--work-zeta');
+  assert.deepStrictEqual(Array.from(TaskBoard.laneKeys(TWO_LANES)), ['C--work-zeta', 'C--work-zeta~2']);
+});
+
+test('two lanes of one project each show their own workflow and tickets', () => {
+  const html = TaskBoard.html(TWO_LANES, []);
+  const lanes = html.split('<section class="tb-lane"').slice(1);
+  assert.strictEqual(lanes.length, 2);
+  assert.match(lanes[0], /tb-lane-name">work\/zeta</);
+  assert.match(lanes[0], /First lane/);
+  assert.ok(!lanes[0].includes('Second lane'));
+  assert.ok(!lanes[0].includes('>Fix '));
+  assert.match(lanes[1], /tb-lane-name">work\/zeta #2</);
+  assert.match(lanes[1], /Second lane/);
+  assert.ok(!lanes[1].includes('First lane'));
+  assert.match(lanes[1], /Fix <span class="tb-col-count">1</);
+  assert.match(lanes[1], /TaskBoard.openWorkflow\('C--work-zeta~2'\)/);
+  assert.match(lanes[1], /Sessions.newSessionOS\('C--work-zeta'\)/);
+  assert.match(html, />work\/zeta #2<\/button>/, 'the lane has its own chip');
+});
+
+test('lanes of a project sort by number, #10 after #9', () => {
+  const projects = {};
+  ['', '~10', '~2', '~9'].forEach(k => { projects['C--work-zeta' + k] = {}; });
+  assert.deepStrictEqual(Array.from(TaskBoard.laneKeys({ projects })), ['C--work-zeta', 'C--work-zeta~2', 'C--work-zeta~9', 'C--work-zeta~10']);
+});
+
+test('an empty first lane can be removed only after the project\'s other lanes', () => {
+  const board = { projects: { 'C--work-zeta': {}, 'C--work-zeta~2': {} }, cards: [] };
+  let html = TaskBoard.html(board, []);
+  assert.ok(!html.includes("TaskBoard.removeLane('C--work-zeta')"));
+  assert.match(html, /TaskBoard.removeLane\('C--work-zeta~2'\)/);
+  html = TaskBoard.html({ projects: { 'C--work-zeta': {} }, cards: [] }, []);
+  assert.match(html, /TaskBoard.removeLane\('C--work-zeta'\)/);
+});
+
+test('a ticket running in one lane blocks switching branch in every lane of the project', () => {
+  const html = TaskBoard.html(TWO_LANES, []);
+  const lanes = html.split('<section class="tb-lane"').slice(1);
+  lanes.forEach(l => assert.match(l, /tb-lane-git"[^>]*disabled/));
+});
+
+test('a new ticket from another lane of a project is added to that lane', async () => {
+  const calls = [];
+  let modal = null;
+  const fields = { 'tb-title': { value: 'T' }, 'tb-notes': { value: 'N' } };
+  Object.assign(context, {
+    openModal: m => { modal = m; },
+    formGroup: (label, input) => `<label>${label}</label>${input}`,
+    setTimeout: () => {},
+    toast: () => {},
+    document: { getElementById: id => fields[id] || null, querySelectorAll: () => [] },
+    api: async (url, opts) => { calls.push([url, opts]); return {}; },
+    Projects: { data: [{ slug: 'C--work-zeta' }], selectHtml: id => `<select id="${id}"></select>` }
+  });
+  TaskBoard.board = TWO_LANES;
+  const load = TaskBoard.load;
+  TaskBoard.load = async () => {};
+  try {
+    TaskBoard.openEditor(null, 'C--work-zeta~2');
+    assert.doesNotMatch(modal.body, /<select/);
+    assert.match(modal.body, /work\/zeta #2/);
+    assert.match(modal.body, /Fix/);
+    await modal.buttons[modal.buttons.length - 1].onClick();
+  } finally {
+    TaskBoard.load = load;
+  }
+  assert.deepStrictEqual(plain(calls), [['/api/task-board/cards', { method: 'POST', body: { title: 'T', notes: 'N', skip: [], project: 'C--work-zeta', lane: 'C--work-zeta~2' } }]]);
 });
 
 test('the preview message box sends to the ticket session, also while Claude works; Shift+Enter does not send', async () => {
