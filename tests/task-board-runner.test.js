@@ -2046,3 +2046,37 @@ test('a waiting ticket left with no stage to run is closed, and the next ticket 
   assert.match(c.run.message, /skips every stage/);
   assert.strictEqual((await cardOf(next.id)).column, stages[0].id);
 });
+
+test('without git, lanes of one project share its folder: a lane waits while another one runs a ticket there', async () => {
+  await setStages(['Plan']);
+  const lane = (await request(app).post('/api/task-board/lanes').send({ project: SLUG })).body.id;
+  assert.strictEqual(lane, SLUG + '~2');
+  await request(app).put(`/api/task-board/lanes/${lane}/workflow`).send({ stages: [{ title: 'Fix', type: 'prompt', prompt: 'Do Fix' }] });
+  const first = await addTicket({ notes: 'ABC-1' });
+  const second = await addTicket({ notes: 'ABC-2', lane });
+  for (const c of [first, second]) await request(app).post(`/api/task-board/cards/${c.id}/move`).send({ column: 'ready' });
+  assert.strictEqual(spawned.length, 1, 'one claude at a time in the project folder');
+  assert.strictEqual((await cardOf(first.id)).column, (await board()).projects[SLUG].stages[0].id);
+  assert.strictEqual((await cardOf(second.id)).column, 'ready');
+});
+
+test('in a git project two lanes each run their own ticket, in its own worktree, with their own stages', async () => {
+  makeRepo();
+  await request(app).put('/api/task-board/lanes/' + GIT_SLUG).send({});
+  await request(app).put(`/api/task-board/lanes/${GIT_SLUG}/workflow`).send({ stages: [{ title: 'Plan', type: 'prompt', prompt: 'Do Plan' }] });
+  const lane = (await request(app).post('/api/task-board/lanes').send({ project: GIT_SLUG })).body.id;
+  await request(app).put(`/api/task-board/lanes/${lane}/workflow`)
+    .send({ stages: [{ title: 'Fix', type: 'prompt', prompt: 'Do Fix' }, { title: 'Test', type: 'prompt', prompt: 'Do Test' }] });
+  const add = async fields => (await request(app).post('/api/task-board/cards').send(Object.assign({ project: GIT_SLUG }, fields))).body.card;
+  const first = await add({ notes: 'ABC-1' });
+  const second = await add({ notes: 'ABC-2', lane });
+  const third = await add({ notes: 'ABC-3', lane });
+  for (const c of [first, second, third]) await request(app).post(`/api/task-board/cards/${c.id}/move`).send({ column: 'ready' });
+  await until(() => spawned.length === 2);
+  assert.ok(spawnOf(first) !== -1 && spawnOf(second) !== -1, 'one ticket at a time in each lane');
+  assert.strictEqual(spawned[spawnOf(first)].projectPath, wtDir(first));
+  assert.strictEqual(spawned[spawnOf(second)].projectPath, wtDir(second));
+  assert.strictEqual((await cardOf(first.id)).column, (await board()).projects[GIT_SLUG].stages[0].id);
+  assert.strictEqual((await cardOf(second.id)).column, (await board()).projects[lane].stages[0].id);
+  assert.strictEqual((await cardOf(third.id)).column, 'ready');
+});

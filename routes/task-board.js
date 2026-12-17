@@ -16,14 +16,16 @@ function send(res, result) {
 
 /** Each lane's current git branch ('' without git or on a detached HEAD): where worktree tickets merge back. */
 async function projectBranches(data) {
-  const slugs = Object.keys(data.projects || {});
+  const lanes = Object.keys(data.projects || {});
+  const slugs = [...new Set(lanes.map(board.projectOfLane))];
   const branches = await Promise.all(slugs.map(async slug => {
     const projectPath = decodeSlug(slug);
     if (!projectPath) return '';
     const { branch, detached } = await headInfo(projectPath);
     return detached ? '' : (branch || '');
   }));
-  return Object.fromEntries(slugs.map((slug, i) => [slug, branches[i]]));
+  const bySlug = Object.fromEntries(slugs.map((slug, i) => [slug, branches[i]]));
+  return Object.fromEntries(lanes.map(id => [id, bySlug[board.projectOfLane(id)]]));
 }
 
 /**
@@ -155,6 +157,11 @@ router.delete('/cards/:id', wrapRoute(async (req, res) => {
 /** POST /api/task-board/worktrees/force-remove — { project, worktree }: remove a kept worktree, discarding its changes; its branch goes only if merged */
 router.post('/worktrees/force-remove', wrapRoute(async (req, res) => {
   send(res, await runner.forceRemoveWorktree(req.body || {}));
+}));
+
+/** POST /api/task-board/lanes — { project }: add a lane for the project (another one when it has one) → { id, lane } */
+router.post('/lanes', wrapRoute((req, res) => {
+  send(res, board.addLane((req.body || {}).project));
 }));
 
 /** PUT /api/task-board/lanes/:slug — add a project lane or change its settings ({ parallel }) */

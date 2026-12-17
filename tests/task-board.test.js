@@ -319,3 +319,72 @@ test('a ticket that skips every stage cannot go to Ready', async () => {
   assert.strictEqual(res.status, 400);
   assert.match(res.body.error, /skips every stage/);
 });
+
+test('a project can get another lane, numbered ~2, ~3, with its own workflow', async () => {
+  let res = await request(app).post('/api/task-board/lanes').send({ project: SLUG });
+  assert.strictEqual(res.body.id, SLUG);
+  res = await request(app).post('/api/task-board/lanes').send({ project: SLUG });
+  assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+  assert.strictEqual(res.body.id, SLUG + '~2');
+  assert.strictEqual((await request(app).post('/api/task-board/lanes').send({ project: SLUG })).body.id, SLUG + '~3');
+  assert.strictEqual((await request(app).post('/api/task-board/lanes').send({ project: '..' })).status, 400);
+
+  await request(app).put(`/api/task-board/lanes/${SLUG}/workflow`).send({ stages: [{ title: 'Plan', type: 'prompt', prompt: 'Plan' }] });
+  await request(app).put(`/api/task-board/lanes/${SLUG}~2/workflow`).send({ stages: [{ title: 'Fix', type: 'prompt', prompt: 'Fix' }, { title: 'Test', type: 'prompt', prompt: 'Test' }] });
+  const board = (await request(app).get('/api/task-board')).body;
+  assert.deepStrictEqual(board.projects[SLUG].stages.map(s => s.title), ['Plan']);
+  assert.deepStrictEqual(board.projects[SLUG + '~2'].stages.map(s => s.title), ['Fix', 'Test']);
+  assert.ok(SLUG + '~2' in board.status);
+  assert.strictEqual(board.projectBranches[SLUG + '~2'], board.projectBranches[SLUG]);
+});
+
+test('a ticket added to another lane of a project keeps its project and sits in that lane', async () => {
+  await request(app).post('/api/task-board/lanes').send({ project: SLUG });
+  const lane = (await request(app).post('/api/task-board/lanes').send({ project: SLUG })).body.id;
+  const stages = (await request(app).put(`/api/task-board/lanes/${lane}/workflow`).send({ stages: [{ title: 'Fix', type: 'prompt', prompt: 'Fix' }] })).body.stages;
+  const card = await addCard({ title: 'In lane 2', project: SLUG, lane, skip: [stages[0].id, 'nope'] });
+  assert.strictEqual(card.project, SLUG);
+  assert.strictEqual(card.lane, lane);
+  assert.deepStrictEqual(card.skip, [stages[0].id]);
+  const first = await addCard({ title: 'In lane 1', project: SLUG });
+  assert.strictEqual(first.lane, undefined);
+
+  // The first lane has no workflow, the second one has: Ready follows the ticket's lane
+  const two = await addCard({ title: 'Runs', project: SLUG, lane });
+  assert.strictEqual((await request(app).post(`/api/task-board/cards/${first.id}/move`).send({ column: 'ready' })).status, 400);
+  assert.strictEqual((await request(app).post(`/api/task-board/cards/${two.id}/move`).send({ column: 'ready' })).status, 200);
+
+  assert.strictEqual((await request(app).post('/api/task-board/cards').send({ title: 'x', project: SLUG, lane: 'C--other~2' })).status, 400);
+  assert.strictEqual((await request(app).post('/api/task-board/cards').send({ title: 'x', project: SLUG, lane: SLUG + '~9' })).status, 400);
+});
+
+test('each lane of a project is removed on its own, only when its tickets are gone', async () => {
+  await request(app).post('/api/task-board/lanes').send({ project: SLUG });
+  const lane = (await request(app).post('/api/task-board/lanes').send({ project: SLUG })).body.id;
+  const card = await addCard({ title: 'In lane 2', project: SLUG, lane });
+  const first = await request(app).delete('/api/task-board/lanes/' + SLUG);
+  assert.strictEqual(first.status, 400, 'the first lane goes after the others');
+  assert.match(first.body.error, /other lanes first/);
+  assert.strictEqual((await request(app).delete('/api/task-board/lanes/' + encodeURIComponent(lane))).status, 400);
+  await request(app).delete('/api/task-board/cards/' + card.id);
+  assert.strictEqual((await request(app).delete('/api/task-board/lanes/' + encodeURIComponent(lane))).status, 200);
+  assert.strictEqual((await request(app).delete('/api/task-board/lanes/' + SLUG)).status, 200);
+  assert.deepStrictEqual((await request(app).get('/api/task-board')).body.projects, {});
+});
+
+test('parallel is set per lane; another lane must exist before it is set', async () => {
+  assert.strictEqual((await request(app).put(`/api/task-board/lanes/${SLUG}~2`).send({ parallel: true })).status, 404);
+  await request(app).post('/api/task-board/lanes').send({ project: SLUG });
+  await request(app).post('/api/task-board/lanes').send({ project: SLUG });
+  assert.strictEqual((await request(app).put(`/api/task-board/lanes/${SLUG}~2`).send({ parallel: true })).status, 200);
+  const projects = (await request(app).get('/api/task-board')).body.projects;
+  assert.strictEqual(projects[SLUG].parallel, false);
+  assert.strictEqual(projects[SLUG + '~2'].parallel, true);
+});
+
+test('a project slug cannot look like another lane, and nested lane ids are refused', async () => {
+  assert.strictEqual((await request(app).post('/api/task-board/lanes').send({ project: SLUG + '~2' })).status, 400);
+  assert.strictEqual((await request(app).post('/api/task-board/cards').send({ title: 'x', project: SLUG + '~2' })).status, 400);
+  assert.strictEqual((await request(app).post(`/api/task-board/lanes/${SLUG}~2~3/workflows`).send({ name: 'w', stages: [] })).status, 400);
+  assert.strictEqual((await request(app).put(`/api/task-board/lanes/${SLUG}~x`).send({})).status, 400);
+});

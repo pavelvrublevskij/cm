@@ -9,6 +9,7 @@
 - **Keep PC awake** — a session's ⋮ menu and a CM Settings switch for Task Board sessions keep the PC from sleeping or hibernating while Claude works.
 - **Ticket to-dos on every stage** — to-dos show on all stages, read-only outside Finalize and Done.
 - **Pipeline view** — stations share the board width; tickets show their heading and description.
+- **More lanes per project** — Add project lane can add a project again as "Project #2", with its own workflow.
 
 ### Fixes
 
