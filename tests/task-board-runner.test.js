@@ -1182,9 +1182,15 @@ test('a ticket cannot be moved out of Finalize while its Merge runs', async () =
   const [card] = await readyTickets(GIT_SLUG, 1);
   await until(() => spawned.length === 1);
   await toWaitingInFinalize(card, 0, 'fix/x');
+  // The merge commit's hook holds the Merge until the move was refused.
+  const hold = path.join(HOME, 'merge-hold');
+  fs.writeFileSync(hold, '');
+  fs.writeFileSync(path.join(GIT_ROOT, '.git', 'hooks', 'pre-merge-commit'),
+    `#!/bin/sh\nwhile [ -f "${hold.replace(/\\/g, '/')}" ]; do sleep 0.05; done\n`, { mode: 0o755 });
   const merging = request(app).post(`/api/task-board/cards/${card.id}/merge`).then(r => r);
   await until(() => runner.landingBusy(card.id));
   const res = await request(app).post(`/api/task-board/cards/${card.id}/move`).send({ column: 'todo' });
+  fs.rmSync(hold);
   assert.strictEqual(res.status, 400);
   assert.match(res.body.error, /being merged/);
   assert.strictEqual((await merging).status, 200);
