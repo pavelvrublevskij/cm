@@ -27,6 +27,9 @@ const TaskBoard = {
   PREVIEW_SENT_RETRY_MS: 500,
   PREVIEW_SENT_TRIES: 10,
   _preview: { id: null },
+  _pinned: [],
+  _sessionTickets: {},
+  SESSION_PREVIEW: 'session:',
   _pointer: null,
 
   /**
@@ -188,9 +191,10 @@ const TaskBoard = {
     return `<span class="tb-badge tb-badge--${run.status}" title="${escapeAttr(run.message || '')}">${label}</span>`;
   },
 
-  /** A ticket in the workflow opens its session (live terminal); any other opens the editor. */
+  /** A ticket in the workflow opens its session (live terminal); any other opens the editor. Its own previews close; other pinned ones stay. */
   openCard(id) {
-    TaskBoard.hidePreview();
+    TaskBoard.hideUnpinned();
+    [TaskBoard._preview, ...TaskBoard._pinned].filter(p => p.id === id).forEach(p => TaskBoard.hidePreview(p));
     const card = TaskBoard.findCard(id);
     if (!card) return;
     if (TaskBoard.inWorkflow(card) && card.sessionId) {
@@ -211,19 +215,58 @@ const TaskBoard = {
     TaskBoard._pointer = { x: e.clientX, y: e.clientY };
   },
 
+  /** The hover preview and the pinned ones set aside by a newer hover. */
+  isPreviewOpen(p) {
+    return p === TaskBoard._preview || TaskBoard._pinned.includes(p);
+  },
+
+  /** A ticket by its id, or an active session's card by its session preview id. */
+  previewCard(id) {
+    if (!id.startsWith(TaskBoard.SESSION_PREVIEW)) return TaskBoard.findCard(id) || Object.values(TaskBoard._sessionTickets).find(c => c.id === id);
+    const sessionId = id.slice(TaskBoard.SESSION_PREVIEW.length);
+    const s = ActiveSessionsBar._sessions.find(x => x.sessionId === sessionId);
+    return s ? TaskBoard.sessionCard(s.slug, sessionId) : null;
+  },
+
+  /** An active session's preview card: its ticket when it runs one (from the board, else as last looked up), else its title and branch. */
+  sessionCard(slug, sessionId) {
+    const ticket = TaskBoard.board.cards.find(c => c.sessionId === sessionId) || TaskBoard._sessionTickets[sessionId];
+    if (ticket) return ticket;
+    const s = ActiveSessionsBar._sessions.find(x => x.sessionId === sessionId) || {};
+    return { id: TaskBoard.SESSION_PREVIEW + sessionId, title: s.title || sessionId.slice(0, 12), sessionId, sessionSlug: slug, project: slug, gitBranch: s.lastGitBranch || '' };
+  },
+
+  /** The preview id of a ticket element or an active sessions bar pill under the pointer. */
+  previewTargetAt(under) {
+    const card = under && under.closest(TaskBoard.CARD_SEL);
+    if (card) return { id: card.dataset.id, el: card };
+    const pill = under && under.closest('.asb-pill');
+    if (pill) return { id: TaskBoard.sessionCard(pill.dataset.asbSlug, pill.dataset.asbSession).id, el: pill, bar: TaskBoard.pillSelector(pill) };
+    return null;
+  },
+
+  /** Finds this pill again after the bar redraws: a session can have several pills (read-only instances). */
+  pillSelector(pill) {
+    const d = pill.dataset;
+    return `.asb-pill[data-asb-session="${CSS.escape(d.asbSession)}"][data-asb-kind="${CSS.escape(d.asbKind || '')}"]` +
+      (d.asbInstance ? `[data-asb-instance="${CSS.escape(d.asbInstance)}"]` : ':not([data-asb-instance])');
+  },
+
   /** A re-render replaces the cards without a mouseout: keep the preview only while the pointer is still on its card or in it. */
   checkPreview() {
+    TaskBoard._pinned.slice().forEach(q => TaskBoard.checkPinned(q));
     const p = TaskBoard._preview, at = TaskBoard._pointer;
     if (!p.id) return;
     if (p.pinned) { TaskBoard.checkPinned(p); return; }
     const under = at && document.elementFromPoint(at.x, at.y);
-    const card = under && under.closest(TaskBoard.CARD_SEL);
-    if ((card && card.dataset.id === p.id) || (p.el && p.el.contains(under))) {
-      const now = p.headOnly && TaskBoard.findCard(p.id);
+    const target = TaskBoard.previewTargetAt(under);
+    const onTarget = target && target.id === p.id;
+    if (onTarget || (p.el && p.el.contains(under))) {
+      const now = p.headOnly && TaskBoard.previewCard(p.id);
       if (now && now.sessionId) {
-        const anchor = card && card.dataset.id === p.id ? card : p.anchor;
+        const anchor = onTarget ? target.el : p.anchor;
         TaskBoard.hidePreview();
-        TaskBoard._preview = { id: now.id, anchor };
+        TaskBoard._preview = { id: now.id, anchor, bar: p.bar };
         TaskBoard.showPreview(now);
       }
       return;
@@ -234,18 +277,19 @@ const TaskBoard = {
 
   /** A pinned preview stays until unpinned: it closes only when its ticket is gone, and turns full when the ticket gets a session. */
   checkPinned(p) {
-    const now = TaskBoard.findCard(p.id);
-    if (!now) { TaskBoard.hidePreview(); return; }
+    const now = TaskBoard.previewCard(p.id);
+    if (!now) { TaskBoard.hidePreview(p); return; }
     if (!p.headOnly || !now.sessionId) return;
     const pos = { left: p.el.style.left, top: p.el.style.top };
-    TaskBoard.hidePreview();
-    TaskBoard._preview = { id: now.id, pinned: true, pos };
-    TaskBoard.showPreview(now);
+    const current = p === TaskBoard._preview;
+    TaskBoard.hidePreview(p);
+    const q = { id: now.id, pinned: true, pos, bar: p.bar };
+    if (current) TaskBoard._preview = q; else TaskBoard._pinned.push(q);
+    TaskBoard.showPreview(now, q);
   },
 
   /** The pin keeps the open preview while the user looks elsewhere; unpinning lets it close as usual. */
-  togglePin() {
-    const p = TaskBoard._preview;
+  togglePin(p = TaskBoard._preview) {
     if (!p.el) return;
     p.pinned = !p.pinned;
     const pin = p.el.querySelector('.tb-preview-pin');
@@ -254,7 +298,15 @@ const TaskBoard = {
       pin.setAttribute('aria-pressed', String(p.pinned));
       pin.title = p.pinned ? 'Unpin preview' : 'Pin preview';
     }
-    if (!p.pinned) TaskBoard.checkPreview();
+    if (p.pinned) return;
+    // Only the hover preview is ever unpinned: an unpinned set-aside one takes its place.
+    if (p !== TaskBoard._preview) {
+      const cur = TaskBoard._preview;
+      if (cur.pinned && cur.el) TaskBoard._pinned.push(cur); else TaskBoard.hidePreview();
+      TaskBoard._pinned = TaskBoard._pinned.filter(q => q !== p);
+      TaskBoard._preview = p;
+    }
+    TaskBoard.checkPreview();
   },
 
   onCardOut(e) {
@@ -263,15 +315,39 @@ const TaskBoard = {
     TaskBoard.leavePreview();
   },
 
-  /** anchor: the hovered ticket element, when known. */
-  hoverCard(id, anchor) {
+  /**
+   * Hovering a pill of the active sessions bar previews its session like a ticket. The board may not
+   * be loaded on this view: the session's ticket is looked up meanwhile, and a pending preview switches to it.
+   */
+  hoverSession(slug, sessionId, anchor) {
+    const bar = TaskBoard.pillSelector(anchor);
+    TaskBoard.hoverCard(TaskBoard.sessionCard(slug, sessionId).id, anchor, bar);
+    if (TaskBoard.board.cards.some(c => c.sessionId === sessionId)) return;
+    api('/api/task-board/session/' + encodeURIComponent(sessionId)).then(info => {
+      const before = TaskBoard.sessionCard(slug, sessionId).id;
+      if (info && info.card) TaskBoard._sessionTickets[sessionId] = info.card;
+      else delete TaskBoard._sessionTickets[sessionId];
+      const now = TaskBoard.sessionCard(slug, sessionId).id;
+      const p = TaskBoard._preview;
+      if (now === before || p.id !== before || p.el) return;
+      TaskBoard.hidePreview();
+      TaskBoard.hoverCard(now, anchor, bar);
+    }, () => {});
+  },
+
+  /** anchor: the hovered ticket element, when known. bar: the anchor is an active sessions bar pill (its selector). */
+  hoverCard(id, anchor, bar) {
     const p = TaskBoard._preview;
-    if (p.id === id) { clearTimeout(p.hide); if (anchor && !p.el) p.anchor = anchor; return; }
-    if (p.el) return; // passing over other cards on the way to the open preview
-    TaskBoard.hidePreview();
-    const card = TaskBoard.findCard(id);
+    if (p.id === id) { clearTimeout(p.hide); if (anchor && !p.el) { p.anchor = anchor; p.bar = bar || null; } return; }
+    if (TaskBoard._pinned.some(q => q.id === id)) return; // already pinned open
+    if (p.el && !p.pinned) return; // passing over other cards on the way to the open preview
+    if (p.el && p.pinned) {
+      TaskBoard._pinned.push(p);
+      TaskBoard._preview = { id: null };
+    } else TaskBoard.hidePreview();
+    const card = TaskBoard.previewCard(id);
     if (!card || TaskBoard._drag) return;
-    TaskBoard._preview = { id, anchor, timer: setTimeout(() => TaskBoard.showPreview(card), TaskBoard.PREVIEW_DELAY_MS) };
+    TaskBoard._preview = { id, anchor, bar: bar || null, timer: setTimeout(() => TaskBoard.showPreview(card), TaskBoard.PREVIEW_DELAY_MS) };
   },
 
   /** Before the preview shows, leaving cancels it; once shown, a short grace lets the pointer move into it. */
@@ -289,25 +365,39 @@ const TaskBoard = {
     TaskBoard.hidePreview();
     const at = TaskBoard._pointer;
     const under = at && document.elementFromPoint(at.x, at.y);
-    const card = under && under.closest(TaskBoard.CARD_SEL);
-    if (card) TaskBoard.hoverCard(card.dataset.id, card);
+    const target = TaskBoard.previewTargetAt(under);
+    if (target) TaskBoard.hoverCard(target.id, target.el, target.bar);
   },
 
-  hidePreview() {
-    const p = TaskBoard._preview;
+  /** Closes one preview: the hover preview unless another is given. */
+  hidePreview(p = TaskBoard._preview) {
     clearTimeout(p.timer);
     clearTimeout(p.hide);
     clearInterval(p.refresh);
     if (p.el) p.el.remove();
-    TaskBoard._preview = { id: null };
+    if (p === TaskBoard._preview) TaskBoard._preview = { id: null };
+    else TaskBoard._pinned = TaskBoard._pinned.filter(q => q !== p);
+  },
+
+  /** Closes the hover preview unless it is pinned; pinned ones stay open across views. */
+  hideUnpinned() {
+    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
+  },
+
+  /** The clicked preview goes over the others. */
+  previewToFront(p) {
+    [TaskBoard._preview, ...TaskBoard._pinned].forEach(q => { if (q.el) q.el.style.zIndex = ''; });
+    if (p.el) p.el.style.zIndex = '951';
   },
 
   /**
    * Radar shows a ticket twice (dot and legend): the hovered element while it is still shown, else
    * the ticket's element under the pointer (a re-render replaced it), else its first element.
+   * bar: the selector of the session's pill in the active sessions bar.
    */
-  previewAnchor(id, hovered) {
+  previewAnchor(id, hovered, bar) {
     if (hovered && hovered.isConnected === true) return hovered;
+    if (bar) return document.querySelector(bar);
     const at = TaskBoard._pointer;
     const under = at && document.elementFromPoint(at.x, at.y);
     const el = under && under.closest(TaskBoard.CARD_SEL);
@@ -315,21 +405,21 @@ const TaskBoard = {
     return document.querySelector(`#task-board-body :is(${TaskBoard.CARD_SEL})[data-id="${CSS.escape(id)}"]`);
   },
 
-  async showPreview(card) {
-    const p = TaskBoard._preview;
-    const anchor = p.pos ? null : TaskBoard.previewAnchor(card.id, p.anchor);
-    if (!anchor && !p.pos) { TaskBoard.hidePreview(); return; }
+  async showPreview(card, p = TaskBoard._preview) {
+    const anchor = p.pos ? null : TaskBoard.previewAnchor(card.id, p.anchor, p.bar);
+    if (!anchor && !p.pos) { TaskBoard.hidePreview(p); return; }
     const el = document.createElement('div');
     el.className = 'tb-preview';
-    el.onclick = e => { if (e.target.closest('.tb-preview-pin')) TaskBoard.togglePin(); };
+    el.onclick = e => { if (e.target.closest('.tb-preview-pin')) TaskBoard.togglePin(p); };
     // A focused pin would count as typing in the preview and keep it open once unpinned.
-    el.onmousedown = e => { if (e.target.closest('.tb-preview-pin')) e.preventDefault(); };
+    el.onmousedown = e => { TaskBoard.previewToFront(p); if (e.target.closest('.tb-preview-pin')) e.preventDefault(); };
     el.onmouseenter = () => clearTimeout(p.hide);
-    el.onmouseleave = () => TaskBoard.leavePreview();
+    el.onmouseleave = () => { if (p === TaskBoard._preview) TaskBoard.leavePreview(); };
     el.onmousemove = TaskBoard.onPointerMove;
     document.body.appendChild(el);
     p.timer = null;
     p.el = el;
+    TaskBoard.previewToFront(p);
     const head = TaskBoard.previewHeadHtml(card, p.pinned);
     if (!card.sessionId) {
       p.headOnly = true;
@@ -384,7 +474,7 @@ const TaskBoard = {
   async loadPreviewInput(p) {
     let data = { state: 'none', questions: [] };
     try { data = await api(TaskBoard.previewSessionUrl(p.card) + '/input-state'); } catch (_) {}
-    if (TaskBoard._preview !== p) return;
+    if (!TaskBoard.isPreviewOpen(p)) return;
     SessionQuestions.setHeld(TaskBoard.previewSessionUrl(p.card), data.questions);
     TaskBoard.applyPreviewQuestions(p);
     if (p.sending) return;
@@ -425,7 +515,7 @@ const TaskBoard = {
     TaskBoard.loadPreviewInput(p);
   },
 
-  /** A pinned preview that is redrawn keeps its place, kept inside the window; any other goes beside its ticket. */
+  /** A pinned preview that is redrawn keeps its place, kept inside the window; any other goes beside its ticket, or over its bar pill. */
   positionPreview(p, el, anchor) {
     if (p.pos) {
       const gap = 8;
@@ -433,7 +523,18 @@ const TaskBoard = {
       el.style.top = Math.max(gap, Math.min(parseFloat(p.pos.top), window.innerHeight - el.offsetHeight - gap)) + 'px';
       return;
     }
-    TaskBoard.placePreview(el, anchor.getBoundingClientRect());
+    if (p.bar) TaskBoard.placePreviewOverBar(el, anchor.getBoundingClientRect());
+    else TaskBoard.placePreview(el, anchor.getBoundingClientRect());
+  },
+
+  /** Over an active sessions bar pill: above it, or below when the bar is at the top; kept inside the window. */
+  placePreviewOverBar(el, rect) {
+    const gap = 8;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const left = Math.max(gap, Math.min(rect.left, window.innerWidth - w - gap));
+    const top = rect.top < window.innerHeight / 2 ? rect.bottom + gap : rect.top - gap - h;
+    el.style.left = left + 'px';
+    el.style.top = Math.max(gap, Math.min(top, window.innerHeight - h - gap)) + 'px';
   },
 
   /** Beside the card: on its right when it fits, else on its left; kept inside the window. */
@@ -456,7 +557,7 @@ const TaskBoard = {
     try {
       data = await api(`${TaskBoard.previewSessionUrl(card)}?offset=${p.offset}&limit=${TaskBoard.PREVIEW_MESSAGES}`);
     } catch (_) { /* shown below */ }
-    if (TaskBoard._preview !== p) return;
+    if (!TaskBoard.isPreviewOpen(p)) return;
     p.loading = false;
     const loader = list.querySelector('.tb-preview-loader');
     if (loader) loader.remove();
@@ -486,7 +587,7 @@ const TaskBoard = {
     try {
       data = await api(`${TaskBoard.previewSessionUrl(p.card)}?offset=0&limit=${Math.max(p.offset, TaskBoard.PREVIEW_MESSAGES)}`);
     } catch (_) { /* the next tick tries again */ }
-    if (TaskBoard._preview !== p) return;
+    if (!TaskBoard.isPreviewOpen(p)) return;
     p.loading = false;
     if (!data || !data.total) return;
     p.total = data.total;
@@ -505,7 +606,7 @@ const TaskBoard = {
   /** Claude Code logs a sent message a moment after it gets it: refresh shortly until it shows (or the tries run out). */
   followSent(p, before, tries) {
     TaskBoard.refreshPreview(p).then(() => {
-      if (TaskBoard._preview !== p || p.total > before || tries <= 1) return;
+      if (!TaskBoard.isPreviewOpen(p) || p.total > before || tries <= 1) return;
       setTimeout(() => TaskBoard.followSent(p, before, tries - 1), TaskBoard.PREVIEW_SENT_RETRY_MS);
     });
   },
@@ -633,7 +734,7 @@ const TaskBoard = {
   setView(id) {
     document.querySelectorAll('.action-menu-panel.open').forEach(p => p.classList.remove('open'));
     try { localStorage.setItem(TaskBoard.VIEW_KEY, id); } catch (_) {}
-    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
+    TaskBoard.hideUnpinned();
     TaskBoard.render();
   },
 
@@ -1928,7 +2029,7 @@ const TaskBoard = {
   },
 
   onDragStart(e) {
-    if (!TaskBoard._preview.pinned) TaskBoard.hidePreview();
+    TaskBoard.hideUnpinned();
     const el = e.target.closest(TaskBoard.CARD_SEL);
     TaskBoard._drag = el ? TaskBoard.findCard(el.dataset.id) : null;
     if (!TaskBoard._drag) return;
