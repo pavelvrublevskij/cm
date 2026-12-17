@@ -2274,6 +2274,9 @@ test('a card names the stages it skips; the editor lists the lane stages to skip
     TaskBoard.board.projects.p.remoteStages = [{ id: 's-r1', title: 'Push' }];
     const post = TaskBoard.skipFieldHtml('p', ['s-r1'], true);
     assert.match(post, /Skip Post-Finalize stages[\s\S]*value="s-r1" checked> Push/);
+    const waiting = TaskBoard.skipFieldHtml('p', [], false, true);
+    assert.match(waiting, /value="s-a" disabled>/, 'in Finalize the workflow stages stay read-only');
+    assert.match(waiting, /value="s-r1"> Push/, 'the Post-Finalize ones can still be picked');
     assert.match(TaskBoard.cardHtml(Object.assign({}, card, { skip: ['s-b', 's-r1'] }), null, false), /title="Skips: Plan &lt;x&gt;, Push">Skips 2 stages</);
   } finally {
     TaskBoard.board = saved;

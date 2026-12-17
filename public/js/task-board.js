@@ -152,6 +152,12 @@ const TaskBoard = {
     return ((lane && lane.remoteStages) || []).filter(s => !(card.skip || []).includes(s.id));
   },
 
+  /** All of the lane's Post-Finalize stages, skipped or not. */
+  laneRemoteStages(card) {
+    const lane = ((TaskBoard.board || {}).projects || {})[card.project];
+    return (lane && lane.remoteStages) || [];
+  },
+
   /** The Post-Finalize stage a ticket runs now (card.remoteStage counts only the stages it runs), or undefined. */
   postStageOf(card, board = TaskBoard.board) {
     return TaskBoard.inPost(card) ? TaskBoard.remoteStagesOf(card, board)[card.remoteStage] : undefined;
@@ -872,13 +878,15 @@ const TaskBoard = {
     return `<div class="tb-card-skip" title="${escapeAttr('Skips: ' + names.join(', '))}">Skips ${names.length} stage${names.length === 1 ? '' : 's'}</div>`;
   },
 
-  /** Checkboxes for the stages and Post-Finalize stages of the project's lane the ticket skips; read-only outside ToDo. */
-  skipFieldHtml(project, skip, editable) {
+  /**
+   * Checkboxes for the stages and Post-Finalize stages of the project's lane the ticket skips; read-only outside ToDo,
+   * but the Post-Finalize ones stay editable while the ticket waits in Finalize (postEditable).
+   */
+  skipFieldHtml(project, skip, editable, postEditable = editable) {
     const lane = (TaskBoard.board.projects || {})[project] || {};
-    const dis = editable ? '' : ' disabled';
-    const group = (label, stages) => stages.length ? formGroup(label, `<div class="tb-skip-list">${stages.map(s =>
-      `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${dis}> ${escapeHtml(s.title)}</label>`).join('')}</div>`) : '';
-    return group('Skip stages', lane.stages || []) + group('Skip Post-Finalize stages', lane.remoteStages || []);
+    const group = (label, stages, on) => stages.length ? formGroup(label, `<div class="tb-skip-list">${stages.map(s =>
+      `<label class="tb-skip-item"><input type="checkbox" value="${escapeAttr(s.id)}"${(skip || []).includes(s.id) ? ' checked' : ''}${on ? '' : ' disabled'}> ${escapeHtml(s.title)}</label>`).join('')}</div>`) : '';
+    return group('Skip stages', lane.stages || [], editable) + group('Skip Post-Finalize stages', lane.remoteStages || [], postEditable);
   },
 
   /** Time since an ISO date: "<1m", "12m" or "1h 5m". */
@@ -1294,7 +1302,7 @@ const TaskBoard = {
     const body = question + projectField
       + formGroup('Title (optional)', `<input type="text" id="tb-title" value="${escapeAttr(card ? card.title : '')}"${ro}>`)
       + formGroup('Description / ticket number', `<textarea id="tb-notes" rows="8" placeholder="What Claude should do — this becomes your first message in the session"${ro}>${escapeHtml(card ? card.notes : '')}</textarea>`)
-      + `<div id="tb-skip">${TaskBoard.skipFieldHtml(card ? card.project : lane, card ? card.skip : [], editable)}</div>`
+      + `<div id="tb-skip">${TaskBoard.skipFieldHtml(card ? card.project : lane, card ? card.skip : [], editable, editable || !!(card && card.finalized))}</div>`
       + postLinks
       + (card && card.run && card.run.commandFailed && card.run.output
         ? formGroup('Command output', `<pre class="tb-cmd-output">${escapeHtml(card.run.output)}</pre>`) : '');
@@ -1314,8 +1322,12 @@ const TaskBoard = {
     if (card && TaskBoard.canDelete(card)) {
       buttons.push({ label: 'Delete', danger: true, onClick: () => TaskBoard.confirmDelete(card.id) });
     }
-    if (card && card.finalized && TaskBoard.remoteStagesOf(card).length) {
-      buttons.push({ label: 'Run Post-Finalize workflow', primary: !card.worktree, busyLabel: 'Starting…', onClick: () => TaskBoard.land(card.id, 'remote') });
+    if (card && card.finalized && TaskBoard.laneRemoteStages(card).length) {
+      // Runs the Post-Finalize stages left unchecked in this window.
+      const remoteIds = TaskBoard.laneRemoteStages(card).map(s => s.id);
+      buttons.push({ label: 'Run Post-Finalize workflow', primary: !card.worktree, busyLabel: 'Starting…', onClick: () => TaskBoard.land(card.id, 'remote', {
+        skip: [...document.querySelectorAll('#tb-skip input:checked')].map(i => i.value).filter(v => remoteIds.includes(v))
+      }) });
     }
     if (card && card.finalized && card.worktree) {
       buttons.push({ label: 'Merge into ' + card.baseBranch, primary: true, busyLabel: 'Merging…', onClick: () => TaskBoard.land(card.id, 'merge') });
@@ -1369,9 +1381,9 @@ const TaskBoard = {
   },
 
   /** A Finalize ticket waiting there: merge its branch into its base (action 'merge') or run the Post-Finalize workflow ('remote'). */
-  async land(id, action) {
+  async land(id, action, body) {
     try {
-      await api('/api/task-board/cards/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+      await api('/api/task-board/cards/' + encodeURIComponent(id) + '/' + action, body ? { method: 'POST', body } : { method: 'POST' });
     } catch (e) {
       toast(e.message, 'error');
       return false;

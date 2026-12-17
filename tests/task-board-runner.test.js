@@ -1813,7 +1813,24 @@ test('a ticket skipping every Post-Finalize stage goes straight to Done', async 
   const card = await skippingTicketToFinalize([saved.remoteStages[0].id]);
   assert.strictEqual(card.column, 'done');
   const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`);
-  assert.deepStrictEqual([res.status, res.body.error], [400, 'this project has no Post-Finalize workflow']);
+  assert.deepStrictEqual([res.status, res.body.error], [400, 'the ticket is not waiting in Finalize']);
+});
+
+test('Run Post-Finalize takes the Post-Finalize stages to skip picked in the ticket window', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push', 'Notify']);
+  const card = await plainTicketToFinalize();
+  const bad = await request(app).post(`/api/task-board/cards/${card.id}/remote`).send({ skip: 'x' });
+  assert.strictEqual(bad.status, 400);
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`).send({ skip: [saved.remoteStages[1].id, 's-unknown00'] });
+  assert.deepStrictEqual([res.status, res.body.card.run.message, res.body.card.skip], [200, 'Post-Finalize 1/1: Push', [saved.remoteStages[1].id]]);
+});
+
+test('Run Post-Finalize skipping every stage sends a ticket without a worktree to Done', async () => {
+  const saved = await setRemoteLane(SLUG, ['Plan'], ['Push']);
+  const card = await plainTicketToFinalize();
+  const res = await request(app).post(`/api/task-board/cards/${card.id}/remote`).send({ skip: [saved.remoteStages[0].id] });
+  assert.deepStrictEqual([res.status, res.body.card.column, res.body.card.run.message], [200, 'done', 'Post-Finalize stages skipped']);
+  assert.strictEqual(spawned.length, 1, 'no Post-Finalize session');
 });
 
 test('removing the Post-Finalize stages a waiting ticket does not skip sends it to Done', async () => {

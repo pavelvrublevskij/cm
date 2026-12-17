@@ -133,9 +133,9 @@ router.post('/cards/:id/merge', wrapRoute(async (req, res) => {
   send(res, result);
 }));
 
-/** POST /api/task-board/cards/:id/remote — run the lane's Post-Finalize stages on a ticket waiting in Finalize; then it goes to Done */
+/** POST /api/task-board/cards/:id/remote — { skip? } run the lane's Post-Finalize stages (less the ones skipped) on a ticket waiting in Finalize; then it goes to Done */
 router.post('/cards/:id/remote', wrapRoute((req, res) => {
-  send(res, runner.runRemote(req.params.id));
+  send(res, runner.runRemote(req.params.id, (req.body || {}).skip));
 }));
 
 /**
