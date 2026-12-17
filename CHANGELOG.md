@@ -10,7 +10,7 @@
 
 - **Browser terminal on macOS/Linux** — project paths are decoded correctly, so sessions open in the right folder (PR #33).
 - **CodeQL fix** — task board lane ids are checked against prototype pollution.
-- **Dependency updates** — security fixes for proxy-addr, body-parser, form-data, js-yaml and ws.
+- **Dependency updates** — security fixes for proxy-addr, body-parser, form-data, js-yaml, ws and qs.
 
 ## v2.1.0
 
