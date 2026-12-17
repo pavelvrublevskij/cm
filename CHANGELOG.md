@@ -10,6 +10,7 @@
 - **Ticket to-dos on every stage** — to-dos show on all stages, read-only outside Finalize and Done.
 - **Pipeline view** — stations share the board width; tickets show their heading and description.
 - **More lanes per project** — Add project lane can add a project again as "Project #2", with its own workflow.
+- **Skip Post-Finalize stages** — a ticket can skip Post-Finalize stages; skipping all of them sends it from Finalize straight to Done (or merge only).
 
 ### Fixes
 

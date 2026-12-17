@@ -2226,6 +2226,28 @@ test('the Post-Finalize stages are columns between Finalize and Done, showing wh
   assert.match(colCards(TaskBoard.laneHtml(POST_BOARD, 'p', true), 'Post-Finalize'), /data-id="r"/);
 });
 
+test('a ticket skipping a Post-Finalize stage shows in the column of the stage it runs', () => {
+  const board = Object.assign({}, POST_BOARD, { cards: [
+    { id: 'r', project: 'p', column: 'finalize', remoteStage: 0, skip: ['s-r1'], title: 'Running', run: { status: 'running' } }
+  ] });
+  const html = TaskBoard.laneHtml(board, 'p');
+  assert.doesNotMatch(colCards(html, 'Push'), /data-id="/);
+  assert.match(colCards(html, 'PR'), /data-id="r"/);
+});
+
+test('a ticket skipping every Post-Finalize stage offers no Post-Finalize run', () => {
+  const saved = TaskBoard.board;
+  try {
+    TaskBoard.board = POST_BOARD;
+    const card = { project: 'p', worktree: 'cm-1', skip: ['s-r1', 's-r2'] };
+    assert.deepStrictEqual(TaskBoard.remoteStagesOf(card), []);
+    assert.strictEqual(TaskBoard.finalizedLabel(card), 'merge');
+    assert.deepStrictEqual(TaskBoard.remoteStagesOf({ project: 'p', skip: ['s-r1'] }).map(s => s.id), ['s-r2']);
+  } finally {
+    TaskBoard.board = saved;
+  }
+});
+
 test('a Pipeline lane without main stages offers Set up, even when it has Post-Finalize stages', () => {
   const board = { projects: { p: { stages: [], remoteStages: [{ id: 's-r1', title: 'Push' }] } }, cards: [] };
   assert.match(TaskBoard.pipelineLaneHtml(board, 'p'), /No workflow yet/);
@@ -2313,6 +2335,15 @@ test('Pipeline and Radar show the Post-Finalize stages as stations after Finaliz
   assert.deepStrictEqual([has('Finalize'), has('Push'), has('PR')], [['w'], [], ['r']]);
 });
 
+test('Radar puts a ticket skipping a Post-Finalize stage on the ring of the stage it runs', () => {
+  const board = Object.assign({}, POST_BOARD, { cards: [
+    { id: 'r', project: 'p', column: 'finalize', remoteStage: 0, skip: ['s-r1'], title: 'Running', run: { status: 'running' } }
+  ] });
+  const radar = TaskBoard.radarStations(board, ['p']);
+  const has = title => board.cards.filter(radar.find(s => s.title === title).has).map(c => c.id);
+  assert.deepStrictEqual([has('Push'), has('PR')], [[], ['r']]);
+});
+
 test('a skill stage whose skill only the user can run warns in the stage panel and the remote list', () => {
   const available = [{ kind: 'skill', name: 'qa-note', source: 'project', modelInvocable: false }, { kind: 'skill', name: 'plans', source: 'project', modelInvocable: true }];
   const stage = { id: 's-a', title: 'QA', type: 'skill', ref: 'qa-note', prompt: '' };
@@ -2350,6 +2381,11 @@ test('a card names the stages it skips; the editor lists the lane stages to skip
     assert.match(field, /value="s-b" checked> Plan &lt;x&gt;/);
     assert.match(TaskBoard.skipFieldHtml('p', [], false), /value="s-a" disabled>/);
     assert.strictEqual(TaskBoard.skipFieldHtml('none', [], true), '');
+    assert.doesNotMatch(field, /Skip Post-Finalize stages/);
+    TaskBoard.board.projects.p.remoteStages = [{ id: 's-r1', title: 'Push' }];
+    const post = TaskBoard.skipFieldHtml('p', ['s-r1'], true);
+    assert.match(post, /Skip Post-Finalize stages[\s\S]*value="s-r1" checked> Push/);
+    assert.match(TaskBoard.cardHtml(Object.assign({}, card, { skip: ['s-b', 's-r1'] }), null, false), /title="Skips: Plan &lt;x&gt;, Push">Skips 2 stages</);
   } finally {
     TaskBoard.board = saved;
   }
