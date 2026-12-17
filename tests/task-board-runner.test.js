@@ -2072,8 +2072,8 @@ test('in a git project two lanes each run their own ticket, in its own worktree,
   const second = await add({ notes: 'ABC-2', lane });
   const third = await add({ notes: 'ABC-3', lane });
   for (const c of [first, second, third]) await request(app).post(`/api/task-board/cards/${c.id}/move`).send({ column: 'ready' });
-  await until(() => spawned.length === 2);
-  assert.ok(spawnOf(first) !== -1 && spawnOf(second) !== -1, 'one ticket at a time in each lane');
+  await until(() => spawnOf(first) !== -1 && spawnOf(second) !== -1);
+  assert.strictEqual(spawnOf(third), -1, 'one ticket at a time in each lane');
   assert.strictEqual(spawned[spawnOf(first)].projectPath, wtDir(first));
   assert.strictEqual(spawned[spawnOf(second)].projectPath, wtDir(second));
   assert.strictEqual((await cardOf(first.id)).column, (await board()).projects[GIT_SLUG].stages[0].id);
