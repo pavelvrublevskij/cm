@@ -137,6 +137,11 @@ const ActiveSessionsBar = {
 
   _archiveIconSvg:'<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" style="vertical-align:-1px"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v1.5C0 5.216.784 6 1.75 6v6.25c0 .966.784 1.75 1.75 1.75h9c.966 0 1.75-.784 1.75-1.75V6A1.75 1.75 0 0 0 16 4.25v-1.5A1.75 1.75 0 0 0 14.25 1ZM6.5 9.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Z"/></svg>',
 
+  /** A redraw replaces the pills without a mouseleave: a pill preview closes when its pill is gone or no longer under the pointer. */
+  _checkPreview() {
+    if (typeof TaskBoard !== 'undefined') TaskBoard.checkPreview();
+  },
+
   _render() {
     const bar = document.getElementById('active-sessions-bar');
     if (!bar) return;
@@ -148,6 +153,7 @@ const ActiveSessionsBar = {
     if (!sessions.length) {
       bar.style.display = 'none';
       container.innerHTML = '';
+      ActiveSessionsBar._checkPreview();
       return;
     }
 
@@ -170,9 +176,8 @@ const ActiveSessionsBar = {
         const warn = ActiveSessionsBar._hasBranchMismatch(s);
         const warnIcon = warn ? `<span class="asb-branch-warn-icon" title="Branch mismatch: session on &quot;${escapeHtml(s.lastGitBranch)}&quot;, project on &quot;${escapeHtml(ActiveSessionsBar._projectBranches[s.slug])}&quot;">&#9888;</span>` : '';
         const archiveIcon = s.archived ? `<span class="asb-archive-icon" title="Session is archived">${ActiveSessionsBar._archiveIconSvg}</span>` : '';
-        const roTitle = s.kind === 'readonly' ? ' (read-only)' : '';
         const instanceAttr = s.instanceId ? ` data-asb-instance="${escapeHtml(s.instanceId)}"` : '';
-        return `<div class="asb-pill${isCurrent ? ' asb-pill--current' : ''}${warn ? ' asb-pill--branch-warn' : ''}${s.color ? ' asb-pill--colored' : ''}" style="${ActiveSessionsBar._colorStyle(s)}" data-asb-session="${escapeHtml(s.sessionId)}" data-asb-slug="${escapeHtml(s.slug)}" data-asb-kind="${escapeHtml(s.kind)}"${instanceAttr} title="${escapeAttr(s.title || s.sessionId)}${roTitle}">
+        return `<div class="asb-pill${isCurrent ? ' asb-pill--current' : ''}${warn ? ' asb-pill--branch-warn' : ''}${s.color ? ' asb-pill--colored' : ''}" style="${ActiveSessionsBar._colorStyle(s)}" data-asb-session="${escapeHtml(s.sessionId)}" data-asb-slug="${escapeHtml(s.slug)}" data-asb-kind="${escapeHtml(s.kind)}"${instanceAttr}>
           <span class="session-active-dot session-active-dot--${s.kind}"></span>
           ${warnIcon}${archiveIcon}${ActiveSessionsBar._worktreeIconHtml(s)}
           <span class="asb-session">${escapeHtml(label)}</span>${ActiveSessionsBar._attentionHtml(s)}
@@ -193,7 +198,14 @@ const ActiveSessionsBar = {
     container.querySelectorAll('.asb-pill').forEach(el => {
       el.addEventListener('click', () => ActiveSessionsBar.open(el.dataset.asbSlug, el.dataset.asbSession, el.dataset.asbKind === 'readonly'));
       el.addEventListener('contextmenu', e => SessionColors.showMenu(e, el.dataset.asbSlug, el.dataset.asbSession));
+      // Hovering a pill previews its session's conversation, as on the Task Board.
+      if (typeof TaskBoard !== 'undefined') {
+        el.addEventListener('mouseenter', () => TaskBoard.hoverSession(el.dataset.asbSlug, el.dataset.asbSession, el));
+        el.addEventListener('mouseleave', () => TaskBoard.leavePreview());
+        el.addEventListener('mousemove', TaskBoard.onPointerMove);
+      }
     });
+    ActiveSessionsBar._checkPreview();
     container.querySelectorAll('[data-asb-close-session]').forEach(btn => {
       btn.addEventListener('click', e => {
         e.stopPropagation();

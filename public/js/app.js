@@ -177,7 +177,7 @@ const App = {
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
 
     App.currentView = view;
-    if (typeof TaskBoard !== 'undefined') TaskBoard.hidePreview();
+    if (typeof TaskBoard !== 'undefined') TaskBoard.hideUnpinned();
 
     // Simple views with direct ID mapping
     const simpleViews = {

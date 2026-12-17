@@ -43,13 +43,16 @@ Run the script without an argument to pick an option from a menu (↑/↓ and En
 |---------|-------------|---------|
 | **Dashboard** | — | Recent sessions, usage summary, quick links |
 | **Task Board** | `data/` | Tickets per project run through a workflow by background Claude sessions |
-| **Token Usage** | `data/usage-index.json` | Stats, cost estimates, breakdowns, charts |
+| **Token Usage** | `data/usage-index.json` | Stats, cost estimates, breakdowns, charts, usage marks, efficiency insights |
+| **Health Check** | `~/.claude/`, project `.claude/` | Flags broken settings, failing MCP servers, weak skills, oversized CLAUDE.md, stale memories |
+| **Artifacts** | — | Claude artifacts published across all projects |
 | **Settings** | `~/.claude/settings.json` | Tree editor, raw JSON, reference panel |
 | **CLAUDE.md** | `~/.claude/CLAUDE.md` | Markdown editor with live preview |
 | **MCP Servers (user scope)** | `~/.claude.json` → `mcpServers` | Add, edit, enable/disable, delete |
 | **Cloud Integrations** | `~/.claude/.credentials.json` (read-only) | View OAuth-connected services |
 | **Keybindings** | `~/.claude/keybindings.json` | Map key combos to actions |
-| **Skills** | `~/.claude/skills/*/SKILL.md` | Create, edit, delete |
+| **Skills** | `~/.claude/skills/*/SKILL.md` | Create, edit, delete, export/import as ZIP |
+| **Agents** | `~/.claude/agents/*.md` | Create, edit, delete, export/import as ZIP |
 | **Output Styles** | `~/.claude/output-styles/*.md` | Create, edit, delete |
 | **Plugins** | `~/.claude/plugins/` | View marketplaces and blocklist |
 | **Project Memory** | `~/.claude/projects/*/memory/` | Edit memory files, export/import as ZIP |
@@ -75,20 +78,27 @@ CM shows each MCP scope where Claude Code stores it, matching `claude mcp list`:
 ## Highlighted Features
 
 ### Task Board
-All projects on one board, one lane per project, showing the project's current git branch.
+All projects on one board, one lane per project, showing the project's current git branch. Board, Compact, Pipeline and Radar views.
 
 - **Workflows** — stages between Ready and Done built from the project's skills and agents; draw them as a diagram with conditions and loop limits; save, load, export and import workflows.
-- **Tickets run by themselves** — Ready starts a background Claude session that works through the stages; it waits when it needs your input. A type icon (bug, feature, question, other) shows on each card.
+- **Command stages** — a stage can run shell commands itself (bash, sh, PowerShell or cmd); on failure it stops or lets Claude fix it.
+- **General rule per lane** — a rule sent with every stage, e.g. "never push".
+- **Tickets run by themselves** — Ready starts a background Claude session that works through the stages; it waits when it needs your input. A ticket can skip some of its lane's stages. A type icon (bug, feature, question, other) shows on each card.
+- **Ticket preview** — hover a ticket to see its conversation and chat with Claude; pin it to keep it open.
 - **Parallel lanes** — several tickets at once (3 by default, set in CM Settings); in a git project each gets its own worktree and branch.
-- **Finalize** — runs the project's tests; a worktree ticket then waits for you to Merge (no squash) or run the remote stages.
-- **Remote stages** — optional stages after Finalize (push, merge requests, notifications) you start by hand.
-- **Follow-ups and to-dos** — drag a ticket back to ToDo to follow up; keep private to-dos on finished tickets and turn any into a new ticket.
+- **Finalize** — runs the project's tests; a worktree ticket then waits for you to Merge (no squash) or run the remote stages. Drag it back to ToDo or Ready to run it again.
+- **Remote stages** — optional stages after Finalize (push, merge requests, notifications) you start by hand, in new sessions.
+- **Follow-ups and to-dos** — drag a ticket back to ToDo to follow up; keep private to-dos on tickets and turn any into a new ticket.
+- **Clean up** — deleting a ticket removes its worktree, and its branch when merged.
+- **Keep PC awake** — Task Board sessions keep the PC from sleeping while Claude works (CM Settings).
+
+![Task Board](pics/task-board.png)
 
 ### Token Usage
 Token and cost tracking across all sessions with charts, usage marks and AI efficiency insights. Pricing is fetched from Anthropic and kept in a history log.
 
 ### Sessions
-Full conversation replay with tailored tool-use views, full-text search across a project, and an embedded terminal in the project directory.
+Full conversation replay with tailored tool-use views, full-text search across a project, and an embedded terminal in the project directory with a Chat tab beside it, where Claude's questions show as cards you can answer.
 
 ### Files
 A session's **Files** tab pins the files it changed above the project tree; open any file to view, diff or edit it (CodeMirror, optional autosave). The **Scratchpad** tab shows Claude's temp files.
@@ -158,6 +168,9 @@ CodeQL runs on every PR, push to `main` and weekly (JavaScript and GitHub Action
 See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Screenshots
+
+### Task Board
+![Task Board](pics/task-board.png)
 
 ### Session Detail
 ![Session Detail](pics/session-detail.png)
